@@ -1,0 +1,23 @@
+{
+  "name": "ecommerce-local-business-ledger-and-money-system",
+  "version": "1.0.0",
+  "description": "E-Commerce Website for Local Businesses Using MERN - Ledger and Money Systems (KLE Technological University, BCA)",
+  "private": true,
+  "scripts": {
+    "start": "cd server && npm start",
+    "server": "cd server && npm start",
+    "server:dev": "cd server && npm run dev",
+    "client": "cd client && npm run dev",
+    "client:build": "cd client && npm run build",
+    "test": "cd server && npm test"
+  },
+  "keywords": [
+    "mern",
+    "ledger",
+    "money-systems",
+    "kle-tech",
+    "bca"
+  ],
+  "author": "Akash Walikar, Pothishwar, Furkhan, Pranav K",
+  "license": "ISC"
+}
