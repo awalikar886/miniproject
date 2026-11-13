@@ -32,8 +32,8 @@ app.use((req, res, next) => {
   next();
 });
 
-// Root & Health Check
-app.get('/', (req, res) => {
+// Root API Info & Health Check
+app.get('/api', (req, res) => {
   res.json({
     project: 'E-Commerce Website for Local Businesses Using MERN — Ledger and Money Systems',
     institution: 'KLE Technological University, Dept of BCA',
