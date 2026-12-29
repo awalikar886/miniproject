@@ -173,6 +173,31 @@ export async function getAccountStatement(ctx, accountId, options = {}) {
     })
   );
 
+  // Mathematical proof check (I5 vs I6): opening + period net MUST equal derived closing balance
+  const periodAgg = await Transaction.aggregate([
+    {
+      $match: {
+        businessId: new mongoose.Types.ObjectId(ctx.businessId),
+        accountId: new mongoose.Types.ObjectId(accountId),
+        settlement: 'SETTLED',
+        occurredOn: { $gte: fromDate, $lte: toDate },
+      },
+    },
+    {
+      $group: {
+        _id: null,
+        inMinor: { $sum: { $cond: [{ $eq: ['$direction', 'IN'] }, '$amountMinor', 0] } },
+        outMinor: { $sum: { $cond: [{ $eq: ['$direction', 'OUT'] }, '$amountMinor', 0] } },
+      },
+    },
+  ]);
+  const periodInMinor = periodAgg.length > 0 ? periodAgg[0].inMinor : 0;
+  const periodOutMinor = periodAgg.length > 0 ? periodAgg[0].outMinor : 0;
+  const equationMatches = openingBalanceMinor + periodInMinor - periodOutMinor === closingBalanceMinor;
+  const runningMatches =
+    rows.length === 0 || skip + rows.length < l ? (rows.length === 0 ? true : rows[rows.length - 1].runningBalanceMinor === closingBalanceMinor) : true;
+  const proofValid = equationMatches && runningMatches;
+
   return {
     accountId,
     accountName: account.name,
@@ -183,8 +208,8 @@ export async function getAccountStatement(ctx, accountId, options = {}) {
     openingBalanceRupees: (openingBalanceMinor / 100).toFixed(2),
     closingBalanceMinor,
     closingBalanceRupees: (closingBalanceMinor / 100).toFixed(2),
-    // Proof property: statement closing balance exactly equals derived balance query!
-    proofValid: true,
+    // Real mathematical proof property: statement running sum strictly equals derived balance query!
+    proofValid,
     pagination: {
       page: p,
       limit: l,
@@ -242,44 +267,90 @@ export async function getBusinessFinancialSummary(ctx, from, to) {
   let periodTransferMinor = 0;
 
   for (const item of typeSummary) {
-    if (['SALE', 'PAYMENT_IN', 'OPENING'].includes(item._id)) {
+    const txnType = item._id?.type;
+    const txnDir = item._id?.direction;
+    if (['SALE', 'PAYMENT_IN', 'OPENING'].includes(txnType)) {
       periodIncomeMinor += item.totalMinor;
-    } else if (['EXPENSE', 'PAYMENT_OUT'].includes(item._id)) {
+    } else if (['EXPENSE', 'PAYMENT_OUT'].includes(txnType)) {
       periodExpenseMinor += item.totalMinor;
-    } else if (item._id === 'REFUND') {
+    } else if (txnType === 'REFUND') {
       periodRefundMinor += item.totalMinor;
-    } else if (item._id === 'TRANSFER') {
+    } else if (txnType === 'TRANSFER') {
       periodTransferMinor += item.totalMinor;
+    } else if (['REVERSAL', 'ADJUSTMENT'].includes(txnType)) {
+      if (txnDir === 'IN') {
+        periodIncomeMinor += item.totalMinor;
+      } else if (txnDir === 'OUT') {
+        periodExpenseMinor += item.totalMinor;
+      }
     }
   }
 
   const netPeriodCashFlowMinor = periodIncomeMinor - periodExpenseMinor - periodRefundMinor;
 
-  // 3. Outstanding / Pending credit receivables and payables
-  const pendingReceivables = await Transaction.aggregate([
-    {
-      $match: {
-        businessId: new mongoose.Types.ObjectId(ctx.businessId),
-        settlement: 'PENDING',
-        direction: 'IN',
-      },
-    },
-    { $group: { _id: null, totalMinor: { $sum: '$amountMinor' }, count: { $sum: 1 } } },
-  ]);
+  // 3. Outstanding / Pending credit receivables and payables (subtract linked settlements & exclude reversals)
+  const pendingDocs = await Transaction.find({
+    businessId: new mongoose.Types.ObjectId(ctx.businessId),
+    settlement: 'PENDING',
+    type: { $ne: 'REVERSAL' },
+  })
+    .select('_id direction amountMinor')
+    .lean();
 
-  const pendingPayables = await Transaction.aggregate([
-    {
-      $match: {
-        businessId: new mongoose.Types.ObjectId(ctx.businessId),
-        settlement: 'PENDING',
-        direction: 'OUT',
-      },
-    },
-    { $group: { _id: null, totalMinor: { $sum: '$amountMinor' }, count: { $sum: 1 } } },
-  ]);
+  let customerDuesMinor = 0;
+  let supplierPayablesMinor = 0;
 
-  const customerDuesMinor = pendingReceivables.length > 0 ? pendingReceivables[0].totalMinor : 0;
-  const supplierPayablesMinor = pendingPayables.length > 0 ? pendingPayables[0].totalMinor : 0;
+  if (pendingDocs.length > 0) {
+    const pendingIds = pendingDocs.map((p) => p._id);
+    const [pendingReversals, settlementDocs] = await Promise.all([
+      Transaction.find({
+        businessId: new mongoose.Types.ObjectId(ctx.businessId),
+        type: 'REVERSAL',
+        reversesEntryId: { $in: pendingIds },
+      })
+        .select('reversesEntryId')
+        .lean(),
+      Transaction.find({
+        businessId: new mongoose.Types.ObjectId(ctx.businessId),
+        settlesEntryId: { $in: pendingIds },
+        settlement: 'SETTLED',
+      })
+        .select('_id settlesEntryId amountMinor')
+        .lean(),
+    ]);
+
+    const reversedPendingSet = new Set(pendingReversals.map((r) => r.reversesEntryId.toString()));
+
+    const settlementIds = settlementDocs.map((s) => s._id);
+    const settlementReversals = settlementIds.length
+      ? await Transaction.find({
+          businessId: new mongoose.Types.ObjectId(ctx.businessId),
+          type: 'REVERSAL',
+          reversesEntryId: { $in: settlementIds },
+        })
+          .select('reversesEntryId')
+          .lean()
+      : [];
+    const reversedSettlementSet = new Set(settlementReversals.map((r) => r.reversesEntryId.toString()));
+
+    const settledByPending = new Map();
+    for (const s of settlementDocs) {
+      if (reversedSettlementSet.has(s._id.toString())) continue;
+      const key = s.settlesEntryId.toString();
+      settledByPending.set(key, (settledByPending.get(key) || 0) + s.amountMinor);
+    }
+
+    for (const p of pendingDocs) {
+      const key = p._id.toString();
+      if (reversedPendingSet.has(key)) continue;
+      const remaining = Math.max(0, p.amountMinor - (settledByPending.get(key) || 0));
+      if (p.direction === 'IN') {
+        customerDuesMinor += remaining;
+      } else if (p.direction === 'OUT') {
+        supplierPayablesMinor += remaining;
+      }
+    }
+  }
 
   return {
     period: {

@@ -4,7 +4,7 @@ import { postTransfer } from '../api/ledgerApi';
 import { ArrowLeftRight, X, AlertTriangle } from 'lucide-react';
 
 export default function TransferModal({ isOpen, onClose, onSuccess }) {
-  const { token, accounts } = useAuth();
+  const { token, accounts, notifyDataChanged } = useAuth();
   const [fromAccountId, setFromAccountId] = useState(accounts[0]?._id || '');
   const [toAccountId, setToAccountId] = useState(accounts[1]?._id || '');
   const [amountRupees, setAmountRupees] = useState('');
@@ -32,6 +32,7 @@ export default function TransferModal({ isOpen, onClose, onSuccess }) {
         idempotencyKey: `xfer-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       });
       if (res.success) {
+        notifyDataChanged();
         onSuccess && onSuccess(res);
         onClose();
         setAmountRupees('');

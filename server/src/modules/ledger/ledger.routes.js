@@ -4,6 +4,7 @@ import {
   createTransfer,
   reverseTransaction,
   adjustTransaction,
+  settleTransaction,
   listTransactions,
   getTransaction,
   listCategories,
@@ -29,6 +30,9 @@ router.post('/transactions/:id/reverse', requireRole('OWNER'), reverseTransactio
 
 // Adjustment (FR-10 - Owner only)
 router.post('/transactions/:id/adjust', requireRole('OWNER'), adjustTransaction);
+
+// Settle pending amount via linked PAYMENT_IN / PAYMENT_OUT (Owner or Staff)
+router.post('/transactions/:id/settle', settleTransaction);
 
 // Transaction querying (FR-12)
 router.get('/transactions', listTransactions);

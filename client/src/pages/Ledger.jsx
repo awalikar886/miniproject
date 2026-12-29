@@ -3,6 +3,8 @@ import { useAuth } from '../context/AuthContext';
 import { fetchTransactions } from '../api/ledgerApi';
 import ReversalModal from '../components/ReversalModal';
 import AdjustmentModal from '../components/AdjustmentModal';
+import SettleModal from '../components/SettleModal';
+import { formatINRMinor } from '../utils/formatCurrency';
 import {
   ReceiptText,
   Search,
@@ -17,7 +19,7 @@ import {
 } from 'lucide-react';
 
 export default function Ledger() {
-  const { token, accounts, isOwner } = useAuth();
+  const { token, accounts, isOwner, dataVersion } = useAuth();
 
   const [transactions, setTransactions] = useState([]);
   const [totalCount, setTotalCount] = useState(0);
@@ -36,6 +38,7 @@ export default function Ledger() {
   // Modals
   const [reversalTxn, setReversalTxn] = useState(null);
   const [adjustTxn, setAdjustTxn] = useState(null);
+  const [settleTxn, setSettleTxn] = useState(null);
 
   const loadTransactions = async () => {
     if (!token) return;
@@ -64,7 +67,7 @@ export default function Ledger() {
 
   useEffect(() => {
     loadTransactions();
-  }, [token, page, type, accountId, settlement, from, to]);
+  }, [token, page, type, accountId, settlement, from, to, dataVersion]);
 
   const handleSearchSubmit = (e) => {
     e.preventDefault();
@@ -261,8 +264,17 @@ export default function Ledger() {
                       <div className="font-semibold text-slate-800 dark:text-slate-200">
                         {t.description}
                       </div>
-                      <div className="text-[10px] text-slate-400 flex items-center gap-2">
-                        {t.partyName && <span>Party: {t.partyName}</span>}
+                      <div className="text-[10px] text-slate-400 flex flex-wrap items-center gap-2 mt-0.5">
+                        {t.partyName ? (
+                          <span className="font-bold text-slate-600 dark:text-slate-300">
+                            {t.direction === 'IN' ? 'Customer' : 'Supplier'}: {t.partyName}
+                          </span>
+                        ) : t.settlement === 'PENDING' ? (
+                          <span className="font-bold text-amber-600 dark:text-amber-400">
+                            {t.direction === 'IN' ? 'Customer not specified' : 'Supplier not specified'}
+                          </span>
+                        ) : null}
+                        {t.partyPhone && <span className="font-mono">📞 {t.partyPhone}</span>}
                         {t.reference && <span className="font-mono">[{t.reference}]</span>}
                         {t.reversesEntryId && (
                           <span className="text-amber-500 font-bold">
@@ -278,28 +290,59 @@ export default function Ledger() {
                     </td>
 
                     <td
-                      className={`py-3 px-4 text-right font-bold text-sm ${
+                      className={`py-3 px-4 text-right font-bold text-sm whitespace-nowrap ${
                         t.direction === 'IN'
                           ? 'text-emerald-600 dark:text-emerald-400'
                           : 'text-rose-500'
                       }`}
                     >
-                      {t.direction === 'IN' ? '+' : '-'}₹{(t.amountMinor / 100).toFixed(2)}
+                      {t.direction === 'IN' ? '+' : '-'}{formatINRMinor(t.amountMinor)}
                     </td>
 
                     <td className="py-3 px-4 text-center font-sans">
-                      <span
-                        className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                          t.settlement === 'SETTLED'
-                            ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
-                            : 'bg-amber-500/10 text-amber-500'
-                        }`}
-                      >
-                        {t.settlement}
-                      </span>
+                      {t.settlement === 'PENDING' && t.isReversed ? (
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-500/10 text-rose-500">
+                          REVERSED
+                        </span>
+                      ) : t.settlement === 'PENDING' && t.isFullySettled ? (
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
+                          SETTLED
+                        </span>
+                      ) : t.settlement === 'PENDING' && (t.settledMinor || 0) > 0 ? (
+                        <div>
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-600 dark:text-amber-400">
+                            PARTIAL
+                          </span>
+                          <div className="text-[9px] font-mono text-amber-600 dark:text-amber-400 mt-0.5">
+                            Due {formatINRMinor(t.remainingDueMinor)}
+                          </div>
+                        </div>
+                      ) : (
+                        <span
+                          className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                            t.settlement === 'SETTLED'
+                              ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
+                              : 'bg-amber-500/10 text-amber-500'
+                          }`}
+                        >
+                          {t.settlement}
+                        </span>
+                      )}
                     </td>
 
-                    <td className="py-3 px-4 text-right space-x-1 font-sans">
+                    <td className="py-3 px-4 text-right space-x-1 font-sans whitespace-nowrap">
+                      {t.settlement === 'PENDING' &&
+                        !t.isReversed &&
+                        !t.isFullySettled &&
+                        (t.remainingDueMinor === undefined || t.remainingDueMinor > 0) && (
+                          <button
+                            onClick={() => setSettleTxn(t)}
+                            title="Settle Pending Amount (Linked PAYMENT_IN / PAYMENT_OUT)"
+                            className="px-2 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] font-bold transition-colors mr-1"
+                          >
+                            Settle
+                          </button>
+                        )}
                       {isOwner && t.type !== 'REVERSAL' && !t.reversesEntryId && (
                         <>
                           <button
@@ -357,7 +400,6 @@ export default function Ledger() {
         <ReversalModal
           transaction={reversalTxn}
           onClose={() => setReversalTxn(null)}
-          onSuccess={() => loadTransactions()}
         />
       )}
 
@@ -366,7 +408,14 @@ export default function Ledger() {
         <AdjustmentModal
           transaction={adjustTxn}
           onClose={() => setAdjustTxn(null)}
-          onSuccess={() => loadTransactions()}
+        />
+      )}
+
+      {/* Settle Pending Modal */}
+      {settleTxn && (
+        <SettleModal
+          transaction={settleTxn}
+          onClose={() => setSettleTxn(null)}
         />
       )}
     </div>

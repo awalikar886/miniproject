@@ -15,12 +15,13 @@ import {
 } from 'lucide-react';
 
 export default function CounterEntry() {
-  const { token, accounts, categories } = useAuth();
+  const { token, accounts, categories, notifyDataChanged } = useAuth();
 
   const [type, setType] = useState('SALE');
   const [amountRupees, setAmountRupees] = useState('');
   const [description, setDescription] = useState('');
   const [partyName, setPartyName] = useState('');
+  const [partyPhone, setPartyPhone] = useState('');
   const [reference, setReference] = useState('');
   const [paymentMethod, setPaymentMethod] = useState('CASH');
   const [accountId, setAccountId] = useState(accounts[0]?._id || '');
@@ -29,6 +30,7 @@ export default function CounterEntry() {
 
   const [loading, setLoading] = useState(false);
   const [successMsg, setSuccessMsg] = useState(null);
+  const [lastReceipt, setLastReceipt] = useState(null);
   const [errorMsg, setErrorMsg] = useState(null);
   const [softWarning, setSoftWarning] = useState(null);
 
@@ -43,6 +45,7 @@ export default function CounterEntry() {
     setAmountRupees('');
     setDescription('');
     setPartyName('');
+    setPartyPhone('');
     setReference('');
     setErrorMsg(null);
     setSuccessMsg(null);
@@ -53,6 +56,12 @@ export default function CounterEntry() {
     if (e) e.preventDefault();
     setErrorMsg(null);
     setSuccessMsg(null);
+
+    if (settlement === 'PENDING' && !partyName.trim()) {
+      setErrorMsg('Please enter the Customer Name for a Credit Tab (PENDING) so you know who owes you later.');
+      return;
+    }
+
     setLoading(true);
 
     const payload = {
@@ -63,20 +72,23 @@ export default function CounterEntry() {
       description: description.trim() || `Counter ${type.toLowerCase()} item`,
       reference: reference.trim(),
       partyName: partyName.trim(),
+      partyPhone: partyPhone.trim(),
       paymentMethod,
       settlement,
       reversesEntryId: type === 'REFUND' ? reversesEntryId : undefined,
-      confirmedSoftRules: forceConfirmed ? ['R-13', 'R-14', 'R-15', 'R-16'] : [],
+      confirmedSoftRules: forceConfirmed ? ['R-13', 'R-14', 'R-15', 'R-16', 'R-17'] : [],
       idempotencyKey: `counter-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
     };
 
     try {
       const res = await postTransaction(token, payload);
       if (res.success) {
-        setSuccessMsg(
-          `Entry posted successfully! ID: ${res.transactionId} (${res.transaction.amountMinor} paise)`
-        );
+        const refNo = res.transaction?.reference || res.transactionId;
+        const postedMsg = `Receipt #${refNo} posted (${res.transaction.amountMinor} paise).`;
         handleClear();
+        setLastReceipt(refNo);
+        setSuccessMsg(postedMsg);
+        notifyDataChanged();
       } else if (res.code === 'SOFT_WARNING') {
         setSoftWarning(res.softWarnings?.[0]?.message || 'Warning on transaction');
       } else {
@@ -277,27 +289,47 @@ export default function CounterEntry() {
               />
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
                 <label className="text-[11px] font-bold uppercase text-slate-400 block mb-1">
-                  Customer Name
+                  {type === 'EXPENSE' ? 'Supplier Name' : 'Customer Name'}
+                  {settlement === 'PENDING' && <span className="text-rose-500"> *</span>}
                 </label>
                 <input
                   type="text"
-                  placeholder="e.g. Suresh (Walk-in)"
+                  required={settlement === 'PENDING'}
+                  placeholder={settlement === 'PENDING' ? 'Required for credit tab' : 'e.g. Suresh'}
                   value={partyName}
                   onChange={(e) => setPartyName(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-brand-500"
+                  className={`w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-brand-500 ${
+                    settlement === 'PENDING'
+                      ? 'border-amber-400 dark:border-amber-600'
+                      : 'border-slate-200 dark:border-slate-800'
+                  }`}
                 />
               </div>
 
               <div>
                 <label className="text-[11px] font-bold uppercase text-slate-400 block mb-1">
-                  Bill / Reference #
+                  Phone Number
+                </label>
+                <input
+                  type="tel"
+                  maxLength={20}
+                  placeholder="e.g. 98450 11223"
+                  value={partyPhone}
+                  onChange={(e) => setPartyPhone(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-white font-mono focus:outline-none focus:ring-2 focus:ring-brand-500"
+                />
+              </div>
+
+              <div>
+                <label className="text-[11px] font-bold uppercase text-slate-400 block mb-1">
+                  Bill / Receipt # <span className="text-[10px] normal-case font-normal">(auto)</span>
                 </label>
                 <input
                   type="text"
-                  placeholder="e.g. POS-1024"
+                  placeholder="Auto-generated if blank"
                   value={reference}
                   onChange={(e) => setReference(e.target.value)}
                   className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-white font-mono focus:outline-none focus:ring-2 focus:ring-brand-500"
@@ -393,6 +425,12 @@ export default function CounterEntry() {
             </div>
 
             <div className="space-y-1.5 text-slate-600 dark:text-slate-400">
+              <div className="flex justify-between">
+                <span>Receipt #:</span>
+                <span className="text-brand-600 dark:text-brand-400 font-bold">
+                  {reference.trim() || lastReceipt || 'Auto on save'}
+                </span>
+              </div>
               <div className="flex justify-between">
                 <span>Date:</span>
                 <span className="text-slate-900 dark:text-white">{new Date().toLocaleDateString('en-IN')}</span>

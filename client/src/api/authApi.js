@@ -6,11 +6,15 @@ function getHeaders(token) {
   return headers;
 }
 
-export async function loginUser(email, password) {
+export async function loginUser(email, password, storeName) {
+  const payload = { email, password };
+  if (storeName && storeName.trim()) {
+    payload.storeName = storeName.trim();
+  }
   const res = await fetch(`${BASE_URL}/login`, {
     method: 'POST',
     headers: getHeaders(),
-    body: JSON.stringify({ email, password }),
+    body: JSON.stringify(payload),
   });
   return res.json();
 }
@@ -31,8 +35,9 @@ export async function fetchProfile(token) {
   return res.json();
 }
 
-export async function fetchStaffList(token) {
-  const res = await fetch(`${BASE_URL}/staff`, {
+export async function fetchStaffList(token, month) {
+  const query = month ? `?month=${encodeURIComponent(month)}` : '';
+  const res = await fetch(`${BASE_URL}/staff${query}`, {
     headers: getHeaders(token),
   });
   return res.json();
@@ -52,6 +57,31 @@ export async function updateStaffStatus(token, staffId, status) {
     method: 'PATCH',
     headers: getHeaders(token),
     body: JSON.stringify({ status }),
+  });
+  return res.json();
+}
+
+export async function updateStaffSalary(token, staffId, payload) {
+  const res = await fetch(`${BASE_URL}/staff/${staffId}/salary`, {
+    method: 'PATCH',
+    headers: getHeaders(token),
+    body: JSON.stringify(payload),
+  });
+  return res.json();
+}
+
+export async function payStaffSalary(token, staffId, payload) {
+  const res = await fetch(`${BASE_URL}/staff/${staffId}/pay-salary`, {
+    method: 'POST',
+    headers: getHeaders(token),
+    body: JSON.stringify(payload),
+  });
+  return res.json();
+}
+
+export async function fetchStaffSalaryHistory(token, staffId) {
+  const res = await fetch(`${BASE_URL}/staff/${staffId}/salary-history`, {
+    headers: getHeaders(token),
   });
   return res.json();
 }

@@ -33,6 +33,23 @@ const userSchema = new mongoose.Schema(
       default: null,
       index: true,
     },
+    designation: {
+      type: String,
+      trim: true,
+      default: 'Cashier',
+      maxlength: 60,
+    },
+    monthlySalaryMinor: {
+      type: Number, // Stored as integer paise (minor units)
+      default: 0,
+      min: 0,
+      validate: {
+        validator: function (val) {
+          return Number.isInteger(val) && val >= 0 && val <= 1000000000;
+        },
+        message: 'monthlySalaryMinor must be a non-negative integer in paise (up to ₹1,00,00,000).',
+      },
+    },
     status: {
       type: String,
       enum: ['ACTIVE', 'SUSPENDED'],

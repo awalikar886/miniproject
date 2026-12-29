@@ -24,6 +24,7 @@ export default function QuickEntryModal({ isOpen, onClose, onSuccess }) {
   const [description, setDescription] = useState('');
   const [reference, setReference] = useState('');
   const [partyName, setPartyName] = useState('');
+  const [partyPhone, setPartyPhone] = useState('');
   const [settlement, setSettlement] = useState('SETTLED');
   const [reversesEntryId, setReversesEntryId] = useState('');
 
@@ -31,6 +32,13 @@ export default function QuickEntryModal({ isOpen, onClose, onSuccess }) {
   const [hardError, setHardError] = useState(null);
   const [softWarnings, setSoftWarnings] = useState([]);
   const [confirmedSoftRules, setConfirmedSoftRules] = useState([]);
+
+  const handleClose = () => {
+    setHardError(null);
+    setSoftWarnings([]);
+    setConfirmedSoftRules([]);
+    onClose();
+  };
 
   if (!isOpen) return null;
 
@@ -44,6 +52,15 @@ export default function QuickEntryModal({ isOpen, onClose, onSuccess }) {
 
   const handleSubmit = async (e, forceConfirmed = false) => {
     if (e) e.preventDefault();
+    if (settlement === 'PENDING' && !partyName.trim()) {
+      setHardError(
+        ['EXPENSE', 'PAYMENT_OUT'].includes(type)
+          ? 'Please enter the Supplier Name so you know whom you owe when settling later.'
+          : 'Please enter the Customer Name so you know who owes you when settling later.'
+      );
+      return;
+    }
+
     setLoading(true);
     setHardError(null);
 
@@ -58,6 +75,7 @@ export default function QuickEntryModal({ isOpen, onClose, onSuccess }) {
       description,
       reference,
       partyName,
+      partyPhone,
       settlement,
       reversesEntryId: type === 'REFUND' ? reversesEntryId : undefined,
       confirmedSoftRules: rulesToConfirm,
@@ -74,6 +92,7 @@ export default function QuickEntryModal({ isOpen, onClose, onSuccess }) {
         setDescription('');
         setReference('');
         setPartyName('');
+        setPartyPhone('');
         setSoftWarnings([]);
         setConfirmedSoftRules([]);
       } else if (res.code === 'SOFT_WARNING') {
@@ -103,7 +122,8 @@ export default function QuickEntryModal({ isOpen, onClose, onSuccess }) {
             </div>
           </div>
           <button
-            onClick={onClose}
+            type="button"
+            onClick={handleClose}
             className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 transition-colors"
           >
             <X className="w-4 h-4" />
@@ -335,35 +355,62 @@ export default function QuickEntryModal({ isOpen, onClose, onSuccess }) {
             </div>
           </div>
 
-          {/* Party Name & Reference Tag */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          {/* Party Name, Phone & Reference Tag */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
               <label className="block text-[11px] font-bold uppercase text-slate-500 dark:text-slate-400 mb-1">
-                Customer / Supplier Name
+                {['EXPENSE', 'PAYMENT_OUT'].includes(type) ? 'Supplier Name' : 'Customer Name'}
+                {settlement === 'PENDING' && <span className="text-rose-500"> *</span>}
               </label>
               <input
                 type="text"
-                placeholder="e.g. Rajesh Kumar or APMC Vendor"
+                required={settlement === 'PENDING'}
+                placeholder={
+                  ['EXPENSE', 'PAYMENT_OUT'].includes(type) ? 'e.g. APMC Vendor' : 'e.g. Rajesh Kumar'
+                }
                 value={partyName}
                 onChange={(e) => setPartyName(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white text-xs focus:outline-none focus:ring-2 focus:ring-brand-500"
+                className={`w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border text-slate-900 dark:text-white text-xs focus:outline-none focus:ring-2 focus:ring-brand-500 ${
+                  settlement === 'PENDING'
+                    ? 'border-amber-400 dark:border-amber-600'
+                    : 'border-slate-200 dark:border-slate-800'
+                }`}
               />
             </div>
 
             <div>
               <label className="block text-[11px] font-bold uppercase text-slate-500 dark:text-slate-400 mb-1">
-                Receipt / Invoice # (Reference)
+                Phone Number
+              </label>
+              <input
+                type="tel"
+                maxLength={20}
+                placeholder="e.g. 98450 11223"
+                value={partyPhone}
+                onChange={(e) => setPartyPhone(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white text-xs font-mono focus:outline-none focus:ring-2 focus:ring-brand-500"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold uppercase text-slate-500 dark:text-slate-400 mb-1">
+                Receipt / Invoice # <span className="text-[10px] normal-case font-normal text-slate-400">(auto)</span>
               </label>
               <input
                 type="text"
                 maxLength={50}
-                placeholder="e.g. BILL-9921 or UPI-Ref-001"
+                placeholder="Auto-generated if blank"
                 value={reference}
                 onChange={(e) => setReference(e.target.value)}
                 className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white text-xs font-mono focus:outline-none focus:ring-2 focus:ring-brand-500"
               />
             </div>
           </div>
+          {settlement === 'PENDING' && (
+            <p className="text-[11px] text-amber-600 dark:text-amber-400 -mt-2">
+              Required for <strong>PENDING</strong> entries so you always know who to settle with later.
+            </p>
+          )}
 
           {/* Settlement Status */}
           <div className="flex items-center justify-between p-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">

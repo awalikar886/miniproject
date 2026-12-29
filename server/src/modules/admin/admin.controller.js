@@ -52,7 +52,7 @@ export async function toggleBusinessStatus(req, res) {
     await AuditEvent.create({
       businessId: business._id,
       actorId: req.ctx.userId,
-      action: 'STAFF_STATUS_CHANGED',
+      action: 'BUSINESS_STATUS_CHANGED',
       entityType: 'Business',
       entityId: business._id,
       before: { status: prevStatus },

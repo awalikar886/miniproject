@@ -7,7 +7,6 @@ import { seedDemoData } from './db/seed.js';
 import authRoutes from './modules/auth/auth.routes.js';
 import ledgerRoutes from './modules/ledger/ledger.routes.js';
 import balanceRoutes from './modules/balance/balance.routes.js';
-import aiRoutes from './modules/ai/ai.routes.js';
 import adminRoutes from './modules/admin/admin.routes.js';
 
 dotenv.config();
@@ -35,7 +34,7 @@ app.use((req, res, next) => {
 // Root API Info & Health Check
 app.get('/api', (req, res) => {
   res.json({
-    project: 'E-Commerce Website for Local Businesses Using MERN — Ledger and Money Systems',
+    project: 'Lekha: The Ledger and Money System',
     institution: 'KLE Technological University, Dept of BCA',
     team: ['Akash Walikar (01FE24BCA141)', 'Pothishwar (01FE24BCA147)', 'Furkhan (01FE24BCA144)', 'Pranav K (01FE24BCA173)'],
     motto: 'Where did this balance come from, and can you prove it?',
@@ -52,7 +51,6 @@ app.get('/health', (req, res) => {
 app.use('/api/auth', authRoutes);
 app.use('/api/ledger', ledgerRoutes);
 app.use('/api/balance', balanceRoutes);
-app.use('/api/ai', aiRoutes);
 app.use('/api/admin', adminRoutes);
 
 // Production Static Serving of Client if built

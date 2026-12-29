@@ -1,8 +1,11 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../context/AuthContext';
-import { fetchBusinessSummary, getExportCsvUrl } from '../api/balanceApi';
+import { fetchBusinessSummary } from '../api/balanceApi';
+import { fetchTransactions } from '../api/ledgerApi';
+import { formatINRMinor } from '../utils/formatCurrency';
+import { exportFinancialReportPdf } from '../utils/exportPdfReport';
 import {
-  FileSpreadsheet,
+  FileText,
   Download,
   Calendar,
   ShieldCheck,
@@ -11,7 +14,7 @@ import {
 } from 'lucide-react';
 
 export default function Reports() {
-  const { token, accounts } = useAuth();
+  const { token, business, dataVersion } = useAuth();
 
   const [from, setFrom] = useState(() => {
     const d = new Date();
@@ -22,6 +25,7 @@ export default function Reports() {
 
   const [summary, setSummary] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [exporting, setExporting] = useState(false);
 
   const loadReport = async () => {
     if (!token) return;
@@ -40,11 +44,20 @@ export default function Reports() {
 
   useEffect(() => {
     loadReport();
-  }, [token, from, to]);
+  }, [token, from, to, dataVersion]);
 
-  const handleExportCsv = () => {
-    const url = getExportCsvUrl(token, { from, to });
-    window.open(url, '_blank');
+  const handleExportPdf = async () => {
+    if (!token || !summary) return;
+    setExporting(true);
+    try {
+      const txnRes = await fetchTransactions(token, { from, to, limit: 500 });
+      const transactions = txnRes.success ? txnRes.transactions || [] : [];
+      exportFinancialReportPdf({ business, summary, transactions, from, to });
+    } catch (err) {
+      console.error('Failed to export PDF report:', err);
+    } finally {
+      setExporting(false);
+    }
   };
 
   return (
@@ -53,20 +66,21 @@ export default function Reports() {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
-            <FileSpreadsheet className="w-5 h-5 text-brand-500" />
-            Financial Period Reports & CSV Export (FR-18)
+            <FileText className="w-5 h-5 text-brand-500" />
+            Financial Period Reports &amp; PDF Export (FR-18)
           </h1>
           <p className="text-xs text-slate-500">
-            Export verified transaction statements matching on-screen summaries to the paisa (AC-15)
+            Export verified transaction statements in PDF format matching on-screen summaries to the paisa (AC-15)
           </p>
         </div>
 
         <button
-          onClick={handleExportCsv}
-          className="flex items-center space-x-1.5 px-4 py-2 rounded-xl bg-brand-600 hover:bg-brand-500 text-white text-xs font-bold shadow-glow transition-all active:scale-95"
+          onClick={handleExportPdf}
+          disabled={exporting || loading || !summary}
+          className="flex items-center space-x-1.5 px-4 py-2 rounded-xl bg-brand-600 hover:bg-brand-500 disabled:opacity-50 text-white text-xs font-bold shadow-glow transition-all active:scale-95"
         >
           <Download className="w-4 h-4" />
-          <span>Export Period Ledger CSV</span>
+          <span>{exporting ? 'Generating PDF...' : 'Export Period Report PDF'}</span>
         </button>
       </div>
 
@@ -91,7 +105,7 @@ export default function Reports() {
 
         <span className="text-xs text-emerald-600 dark:text-emerald-400 font-mono flex items-center gap-1 font-bold">
           <CheckCircle2 className="w-3.5 h-3.5" />
-          RFC-4180 Compliant CSV Export Ready
+          Print-Ready PDF Report Export Ready
         </span>
       </div>
 
@@ -102,7 +116,7 @@ export default function Reports() {
             Total Period Inflow
           </span>
           <div className="text-2xl font-black font-mono text-emerald-600 dark:text-emerald-400">
-            ₹{summary?.totals?.periodIncomeRupees || '0.00'}
+            {formatINRMinor(summary?.totals?.periodIncomeMinor || 0)}
           </div>
           <span className="text-[11px] text-slate-400 font-mono">
             {summary?.totals?.periodIncomeMinor || 0} minor paise
@@ -114,7 +128,7 @@ export default function Reports() {
             Total Period Outflow
           </span>
           <div className="text-2xl font-black font-mono text-rose-500">
-            ₹{summary?.totals?.periodExpenseRupees || '0.00'}
+            {formatINRMinor(summary?.totals?.periodExpenseMinor || 0)}
           </div>
           <span className="text-[11px] text-slate-400 font-mono">
             {summary?.totals?.periodExpenseMinor || 0} minor paise
@@ -125,8 +139,8 @@ export default function Reports() {
           <span className="text-[11px] font-bold uppercase text-slate-400 block mb-1">
             Net Cash Movement
           </span>
-          <div className="text-2xl font-black font-mono text-slate-900 dark:text-white">
-            ₹{summary?.totals?.netPeriodCashFlowRupees || '0.00'}
+          <div className={`text-2xl font-black font-mono ${(summary?.totals?.netPeriodCashFlowMinor || 0) < 0 ? 'text-rose-500' : 'text-slate-900 dark:text-white'}`}>
+            {formatINRMinor(summary?.totals?.netPeriodCashFlowMinor || 0)}
           </div>
           <span className="text-[11px] text-slate-400 font-mono">
             {summary?.totals?.netPeriodCashFlowMinor || 0} minor paise
@@ -163,13 +177,13 @@ export default function Reports() {
                   </td>
                   <td className="py-3 px-4 font-sans text-slate-500">{acc.kind}</td>
                   <td className="py-3 px-4 text-right text-emerald-600 dark:text-emerald-400 font-semibold">
-                    ₹{(acc.totalInMinor / 100).toFixed(2)}
+                    {formatINRMinor(acc.totalInMinor)}
                   </td>
                   <td className="py-3 px-4 text-right text-rose-500 font-semibold">
-                    ₹{(acc.totalOutMinor / 100).toFixed(2)}
+                    {formatINRMinor(acc.totalOutMinor)}
                   </td>
-                  <td className="py-3 px-4 text-right font-black text-slate-900 dark:text-white">
-                    ₹{acc.balanceRupees}
+                  <td className={`py-3 px-4 text-right font-black ${acc.balanceMinor < 0 ? 'text-rose-500' : 'text-slate-900 dark:text-white'}`}>
+                    {formatINRMinor(acc.balanceMinor)}
                   </td>
                   <td className="py-3 px-4 text-center font-sans">
                     <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">

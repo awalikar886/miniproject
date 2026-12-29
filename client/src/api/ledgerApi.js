@@ -42,6 +42,15 @@ export async function adjustTransaction(token, id, payload) {
   return res.json();
 }
 
+export async function settleTransaction(token, id, payload) {
+  const res = await fetch(`${BASE_URL}/transactions/${id}/settle`, {
+    method: 'POST',
+    headers: getHeaders(token),
+    body: JSON.stringify(payload),
+  });
+  return res.json();
+}
+
 export async function fetchTransactions(token, params = {}) {
   const query = new URLSearchParams(params).toString();
   const res = await fetch(`${BASE_URL}/transactions?${query}`, {

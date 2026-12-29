@@ -103,6 +103,28 @@ export async function adjustTransaction(req, res) {
   }
 }
 
+export async function settleTransaction(req, res) {
+  try {
+    const result = await ledgerService.settlePendingTransaction(req.ctx, req.params.id, req.body);
+    return res.status(result.isDuplicate ? 200 : 201).json({
+      success: true,
+      message: result.fullySettled
+        ? 'Pending amount fully settled!'
+        : `Partial settlement recorded. Remaining due: ₹${(result.remainingAfterMinor / 100).toFixed(2)}.`,
+      ...result,
+    });
+  } catch (err) {
+    const status = err.status || 500;
+    return res.status(status).json({
+      success: false,
+      code: err.code || 'SERVER_ERROR',
+      error: err.message,
+      hardErrors: err.hardErrors,
+      softWarnings: err.softWarnings,
+    });
+  }
+}
+
 export async function listTransactions(req, res) {
   try {
     const result = await ledgerService.listTransactions(req.ctx, req.query);

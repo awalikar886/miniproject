@@ -8,7 +8,6 @@ import {
   Wallet,
   FileCheck2,
   Scale,
-  Sparkles,
   FileSpreadsheet,
   History,
   Users,
@@ -26,13 +25,12 @@ export default function Sidebar() {
     { name: 'Accounts & Wallets', to: '/accounts', icon: Wallet, hideForAdmin: true },
     { name: 'Proof & Statement', to: '/statement', icon: FileCheck2, badge: 'Proof', hideForAdmin: true },
     { name: 'Reconciliation', to: '/reconciliation', icon: Scale, hideForAdmin: true },
-    { name: 'AI Explainer', to: '/ai-explainer', icon: Sparkles, badge: 'Gemini', hideForAdmin: true },
     { name: 'Reports & Export', to: '/reports', icon: FileSpreadsheet, hideForAdmin: true },
     { name: 'Audit Trail', to: '/audit', icon: History },
   ];
 
   if (isOwner) {
-    navItems.push({ name: 'Staff Management', to: '/staff', icon: Users });
+    navItems.push({ name: 'Staff & Salary', to: '/staff', icon: Users });
   }
 
   if (isAdmin) {

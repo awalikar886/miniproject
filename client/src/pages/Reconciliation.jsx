@@ -5,6 +5,7 @@ import {
   submitReconciliation,
   fetchReconciliations,
 } from '../api/balanceApi';
+import { formatINRMinor } from '../utils/formatCurrency';
 import confetti from 'canvas-confetti';
 import {
   Scale,
@@ -18,7 +19,7 @@ import {
 } from 'lucide-react';
 
 export default function Reconciliation() {
-  const { token, accounts, business } = useAuth();
+  const { token, accounts, business, dataVersion, notifyDataChanged } = useAuth();
 
   const [accountId, setAccountId] = useState(accounts[0]?._id || '');
   const [expectedData, setExpectedData] = useState(null);
@@ -73,7 +74,7 @@ export default function Reconciliation() {
 
   useEffect(() => {
     loadData();
-  }, [token, accountId]);
+  }, [token, accountId, dataVersion]);
 
   const expectedRupees = expectedData ? parseFloat(expectedData.balanceRupees) : 0;
   const differenceRupees = totalCountedRupees - expectedRupees;
@@ -105,7 +106,7 @@ export default function Reconciliation() {
         if (res.status === 'MATCHED') {
           confetti({ particleCount: 100, spread: 70, origin: { y: 0.6 } });
         }
-        loadData();
+        notifyDataChanged();
       }
     } catch (err) {
       console.error(err);
@@ -261,7 +262,7 @@ export default function Reconciliation() {
                   Expected (Derived)
                 </span>
                 <span className="text-xl font-black font-mono text-slate-900 dark:text-white">
-                  ₹{expectedData?.balanceRupees || '0.00'}
+                  {formatINRMinor(expectedData?.balanceMinor || 0)}
                 </span>
                 <span className="text-[10px] text-slate-400 block font-mono">from saved transactions</span>
               </div>
@@ -271,7 +272,7 @@ export default function Reconciliation() {
                   Physically Counted
                 </span>
                 <span className="text-xl font-black font-mono text-slate-900 dark:text-white">
-                  ₹{totalCountedRupees.toFixed(2)}
+                  {formatINRMinor(Math.round(totalCountedRupees * 100))}
                 </span>
                 <span className="text-[10px] text-slate-400 block font-mono">from denomination tally</span>
               </div>
@@ -284,14 +285,18 @@ export default function Reconciliation() {
               </span>
               <span
                 className={`text-lg font-black font-mono ${
-                  differenceRupees === 0
+                  Math.round(differenceRupees * 100) === 0
                     ? 'text-emerald-500'
                     : differenceRupees > 0
                     ? 'text-indigo-500'
                     : 'text-rose-500'
                 }`}
               >
-                {differenceRupees > 0 ? `+₹${differenceRupees.toFixed(2)} (Surplus)` : differenceRupees < 0 ? `-₹${Math.abs(differenceRupees).toFixed(2)} (Shortage)` : '₹0.00 (Zero Difference)'}
+                {Math.round(differenceRupees * 100) > 0
+                  ? `+${formatINRMinor(Math.round(differenceRupees * 100))} (Surplus)`
+                  : Math.round(differenceRupees * 100) < 0
+                  ? `${formatINRMinor(Math.round(differenceRupees * 100))} (Shortage)`
+                  : '₹0.00 (Zero Difference)'}
               </span>
             </div>
 

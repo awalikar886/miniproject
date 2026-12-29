@@ -107,7 +107,7 @@ export function buildBusinessPeriodSummaryPipeline(businessId, fromDate, toDate)
     },
     {
       $group: {
-        _id: '$type',
+        _id: { type: '$type', direction: '$direction' },
         totalMinor: { $sum: '$amountMinor' },
         count: { $sum: 1 },
       },

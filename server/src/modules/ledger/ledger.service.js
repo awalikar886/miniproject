@@ -5,6 +5,45 @@ import AuditEvent from '../../models/auditEvent.model.js';
 import { withTransaction } from '../../db/withTransaction.js';
 import { validateTransactionInput } from './ledger.validators.js';
 
+const RECEIPT_PREFIX = {
+  SALE: 'RCP',
+  EXPENSE: 'EXP',
+  REFUND: 'REF',
+  PAYMENT_IN: 'PAY',
+  PAYMENT_OUT: 'PAY',
+  TRANSFER: 'TRF',
+  OPENING: 'OPN',
+  ADJUSTMENT: 'ADJ',
+  REVERSAL: 'REV',
+};
+
+export async function generateReceiptNumber(businessId, type, occurredOn, session = null) {
+  const prefix = RECEIPT_PREFIX[type] || 'RCP';
+  const d = occurredOn ? new Date(occurredOn) : new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  const base = `${prefix}-${y}${m}${day}-`;
+
+  const query = Transaction.find({
+    businessId,
+    reference: { $regex: `^${base}\\d+$` },
+  })
+    .select('reference')
+    .lean();
+  if (session) query.session(session);
+  const existing = await query;
+
+  let maxSeq = 0;
+  for (const row of existing) {
+    const suffix = row.reference.slice(base.length);
+    const num = parseInt(suffix, 10);
+    if (!Number.isNaN(num) && num > maxSeq) maxSeq = num;
+  }
+
+  return `${base}${String(maxSeq + 1).padStart(4, '0')}`;
+}
+
 /**
  * Interface I2: Post a single transaction entry
  */
@@ -48,8 +87,19 @@ export async function postTransaction(ctx, input) {
   const result = await withTransaction(async (session) => {
     const options = session ? { session } : {};
 
+    // Auto-generate sequential receipt number if user left reference blank (after R-15/R-16 validation)
+    const txnPayload = { ...validation.validatedData };
+    if (!txnPayload.reference) {
+      txnPayload.reference = await generateReceiptNumber(
+        ctx.businessId,
+        txnPayload.type,
+        txnPayload.occurredOn,
+        session
+      );
+    }
+
     // 1. Insert transaction document
-    const [txn] = await Transaction.create([validation.validatedData], options);
+    const [txn] = await Transaction.create([txnPayload], options);
 
     // 2. Insert audit event
     const auditData = {
@@ -85,13 +135,28 @@ export async function postTransfer(ctx, input) {
 
   let amountMinor = input.amountMinor;
   if (amountMinor === undefined && input.amountRupees !== undefined) {
-    amountMinor = Math.round(parseFloat(input.amountRupees) * 100);
+    const str = input.amountRupees.toString().trim();
+    const dec = str.includes('.') ? str.split('.')[1].length : 0;
+    if (!/^\d+(\.\d+)?$/.test(str) || dec > 2) {
+      const err = new Error('Amount must be between ₹0.01 and ₹1,00,00,000 with at most 2 decimals.');
+      err.status = 422;
+      err.code = 'INVALID_AMOUNT';
+      throw err;
+    }
+    amountMinor = Math.round(Number(str) * 100);
   }
 
-  if (!amountMinor || amountMinor <= 0) {
-    const err = new Error('Amount must be greater than zero.');
+  if (!Number.isInteger(amountMinor) || amountMinor <= 0 || amountMinor > 1000000000) {
+    const err = new Error('Amount must be between ₹0.01 and ₹1,00,00,000 in valid paise.');
     err.status = 422;
     err.code = 'INVALID_AMOUNT';
+    throw err;
+  }
+
+  if (!mongoose.Types.ObjectId.isValid(fromAccountId) || !mongoose.Types.ObjectId.isValid(toAccountId)) {
+    const err = new Error('Invalid source or destination account ID.');
+    err.status = 422;
+    err.code = 'INVALID_ACCOUNT';
     throw err;
   }
 
@@ -136,6 +201,10 @@ export async function postTransfer(ctx, input) {
   // Atomic double-entry transfer transaction
   const result = await withTransaction(async (session) => {
     const options = session ? { session } : {};
+    const finalReference =
+      reference && reference.trim()
+        ? reference.trim()
+        : await generateReceiptNumber(ctx.businessId, 'TRANSFER', date, session);
 
     // 1. OUT leg on source account
     const outData = {
@@ -147,7 +216,7 @@ export async function postTransfer(ctx, input) {
       occurredOn: date,
       settlement: 'SETTLED',
       description: desc,
-      reference: reference || '',
+      reference: finalReference,
       transferGroupId,
       idempotencyKey: idempotencyKey || null,
       createdBy: ctx.userId,
@@ -164,7 +233,7 @@ export async function postTransfer(ctx, input) {
       occurredOn: date,
       settlement: 'SETTLED',
       description: desc,
-      reference: reference || '',
+      reference: finalReference,
       transferGroupId,
       createdBy: ctx.userId,
     };
@@ -218,6 +287,13 @@ export async function reverseTransaction(ctx, id, reason) {
     throw err;
   }
 
+  if (!mongoose.Types.ObjectId.isValid(id)) {
+    const err = new Error('Transaction not found in this business.');
+    err.status = 404;
+    err.code = 'NOT_FOUND';
+    throw err;
+  }
+
   const original = await Transaction.findOne({ _id: id, businessId: ctx.businessId });
   if (!original) {
     const err = new Error('Transaction not found in this business.');
@@ -233,16 +309,10 @@ export async function reverseTransaction(ctx, id, reason) {
     throw err;
   }
 
-  if (original.reversesEntryId) {
-    const err = new Error('This transaction is linked to a reversal and cannot be reversed again.');
-    err.status = 409;
-    err.code = 'ALREADY_REVERSED';
-    throw err;
-  }
-
-  // Check if this transaction already has an existing reversal
+  // Check if this transaction already has an existing REVERSAL (do not block on linked REFUNDs)
   const existingReversal = await Transaction.findOne({
     businessId: ctx.businessId,
+    type: 'REVERSAL',
     reversesEntryId: original._id,
   });
 
@@ -319,6 +389,13 @@ export async function postAdjustment(ctx, id, input) {
     throw err;
   }
 
+  if (!mongoose.Types.ObjectId.isValid(id)) {
+    const err = new Error('Original transaction not found.');
+    err.status = 404;
+    err.code = 'NOT_FOUND';
+    throw err;
+  }
+
   const original = await Transaction.findOne({ _id: id, businessId: ctx.businessId });
   if (!original) {
     const err = new Error('Original transaction not found.');
@@ -327,9 +404,17 @@ export async function postAdjustment(ctx, id, input) {
     throw err;
   }
 
-  const newAmountMinor = Math.round(parseFloat(correctedRupees) * 100);
-  if (isNaN(newAmountMinor) || newAmountMinor <= 0) {
-    const err = new Error('Corrected amount must be a valid positive number.');
+  const corrStr = (correctedRupees ?? '').toString().trim();
+  const corrDec = corrStr.includes('.') ? corrStr.split('.')[1].length : 0;
+  if (!/^\d+(\.\d+)?$/.test(corrStr) || corrDec > 2) {
+    const err = new Error('Corrected amount must be between ₹0.01 and ₹1,00,00,000 with at most 2 decimals.');
+    err.status = 422;
+    err.code = 'INVALID_AMOUNT';
+    throw err;
+  }
+  const newAmountMinor = Math.round(Number(corrStr) * 100);
+  if (!Number.isInteger(newAmountMinor) || newAmountMinor <= 0 || newAmountMinor > 1000000000) {
+    const err = new Error('Corrected amount must be a valid positive number up to ₹1,00,00,000.');
     err.status = 422;
     err.code = 'INVALID_AMOUNT';
     throw err;
@@ -411,6 +496,147 @@ export async function postAdjustment(ctx, id, input) {
 }
 
 /**
+ * Settle a PENDING transaction (full or partial) by posting an immutable linked PAYMENT_IN / PAYMENT_OUT entry
+ */
+export async function settlePendingTransaction(ctx, originalEntryId, input = {}) {
+  const original = await Transaction.findOne({
+    _id: originalEntryId,
+    businessId: ctx.businessId,
+  }).lean();
+
+  if (!original) {
+    const err = new Error('Pending transaction not found in this business.');
+    err.status = 404;
+    err.code = 'NOT_FOUND';
+    throw err;
+  }
+
+  if (original.settlement !== 'PENDING') {
+    const err = new Error('This transaction is already settled.');
+    err.status = 422;
+    err.code = 'NOT_PENDING';
+    throw err;
+  }
+
+  const reversal = await Transaction.findOne({
+    businessId: ctx.businessId,
+    type: 'REVERSAL',
+    reversesEntryId: original._id,
+  }).lean();
+
+  if (reversal) {
+    const err = new Error('Cannot settle a reversed transaction.');
+    err.status = 409;
+    err.code = 'ALREADY_REVERSED';
+    throw err;
+  }
+
+  // Sum existing non-reversed settled payments linked to this pending entry
+  const existingSettlements = await Transaction.find({
+    businessId: ctx.businessId,
+    settlesEntryId: original._id,
+    settlement: 'SETTLED',
+  })
+    .select('_id amountMinor')
+    .lean();
+
+  const existingIds = existingSettlements.map((s) => s._id);
+  const reversedSettlements = existingIds.length
+    ? await Transaction.find({
+        businessId: ctx.businessId,
+        type: 'REVERSAL',
+        reversesEntryId: { $in: existingIds },
+      })
+        .select('reversesEntryId')
+        .lean()
+    : [];
+  const reversedSet = new Set(reversedSettlements.map((r) => r.reversesEntryId.toString()));
+
+  const alreadySettledMinor = existingSettlements
+    .filter((s) => !reversedSet.has(s._id.toString()))
+    .reduce((sum, s) => sum + s.amountMinor, 0);
+
+  const remainingMinor = Math.max(0, original.amountMinor - alreadySettledMinor);
+  if (remainingMinor <= 0) {
+    const err = new Error('This pending amount is already fully settled.');
+    err.status = 409;
+    err.code = 'ALREADY_SETTLED';
+    throw err;
+  }
+
+  let amountMinor = input.amountMinor;
+  if (amountMinor === undefined || amountMinor === null || amountMinor === '') {
+    if (input.amountRupees !== undefined && input.amountRupees !== null && input.amountRupees !== '') {
+      const str = String(input.amountRupees).trim();
+      const parsed = Number(str);
+      const dec = str.includes('.') ? str.split('.')[1].length : 0;
+      if (Number.isNaN(parsed) || parsed <= 0 || dec > 2) {
+        const err = new Error('Settlement amount must be greater than zero with at most 2 decimals.');
+        err.status = 422;
+        err.code = 'VALIDATION_ERROR';
+        throw err;
+      }
+      amountMinor = Math.round(parsed * 100);
+    } else {
+      amountMinor = remainingMinor;
+    }
+  } else {
+    amountMinor = Number(amountMinor);
+  }
+
+  if (!Number.isInteger(amountMinor) || amountMinor <= 0) {
+    const err = new Error('Settlement amount must be a positive integer in paise.');
+    err.status = 422;
+    err.code = 'VALIDATION_ERROR';
+    throw err;
+  }
+
+  if (amountMinor > remainingMinor) {
+    const err = new Error(
+      `Settlement exceeds the remaining due of ₹${(remainingMinor / 100).toFixed(2)}.`
+    );
+    err.status = 422;
+    err.code = 'EXCEEDS_REMAINING_DUE';
+    throw err;
+  }
+
+  const settlementType = original.direction === 'IN' ? 'PAYMENT_IN' : 'PAYMENT_OUT';
+  const settlementDirection = original.direction === 'IN' ? 'IN' : 'OUT';
+  const shortId = original._id.toString().slice(-6).toUpperCase();
+  const defaultRef = `SET-${shortId}`;
+  const cleanRef = input.reference && input.reference.trim() ? input.reference.trim().slice(0, 50) : defaultRef;
+  const noteSuffix = input.notes && input.notes.trim() ? ` - ${input.notes.trim()}` : '';
+  const description = `Settlement for: ${original.description}${noteSuffix}`.slice(0, 200);
+
+  const result = await postTransaction(ctx, {
+    accountId: input.accountId || original.accountId,
+    type: settlementType,
+    direction: settlementDirection,
+    amountMinor,
+    occurredOn: input.occurredOn || new Date().toISOString().split('T')[0],
+    settlement: 'SETTLED',
+    description,
+    reference: cleanRef,
+    paymentMethod: input.paymentMethod || 'CASH',
+    partyName: original.partyName || '',
+    partyPhone: original.partyPhone || '',
+    settlesEntryId: original._id,
+    confirmedSoftRules: input.confirmedSoftRules || [],
+    ...(input.idempotencyKey ? { idempotencyKey: input.idempotencyKey } : {}),
+  });
+
+  const remainingAfterMinor = remainingMinor - amountMinor;
+  return {
+    ...result,
+    settlementType,
+    originalEntryId: original._id,
+    settledAmountMinor: amountMinor,
+    remainingAfterMinor,
+    fullySettled: remainingAfterMinor === 0,
+  };
+}
+
+/**
  * List, filter and search transactions (FR-12)
  */
 export async function listTransactions(ctx, query) {
@@ -472,8 +698,74 @@ export async function listTransactions(ctx, query) {
     Transaction.countDocuments(filter),
   ]);
 
+  // Enrich PENDING entries with live settled/remaining due amounts (reversal-aware)
+  const pendingIds = transactions
+    .filter((t) => t.settlement === 'PENDING' && t.type !== 'REVERSAL')
+    .map((t) => t._id);
+
+  const settledMap = new Map();
+  const reversedPendingSet = new Set();
+
+  if (pendingIds.length > 0) {
+    const [pendingReversals, settlements] = await Promise.all([
+      Transaction.find({
+        businessId: ctx.businessId,
+        type: 'REVERSAL',
+        reversesEntryId: { $in: pendingIds },
+      })
+        .select('reversesEntryId')
+        .lean(),
+      Transaction.find({
+        businessId: ctx.businessId,
+        settlesEntryId: { $in: pendingIds },
+        settlement: 'SETTLED',
+      })
+        .select('_id settlesEntryId amountMinor')
+        .lean(),
+    ]);
+
+    for (const r of pendingReversals) {
+      reversedPendingSet.add(r.reversesEntryId.toString());
+    }
+
+    const sIds = settlements.map((s) => s._id);
+    const revSettlements = sIds.length
+      ? await Transaction.find({
+          businessId: ctx.businessId,
+          type: 'REVERSAL',
+          reversesEntryId: { $in: sIds },
+        })
+          .select('reversesEntryId')
+          .lean()
+      : [];
+    const revSettlementSet = new Set(revSettlements.map((r) => r.reversesEntryId.toString()));
+
+    for (const s of settlements) {
+      if (revSettlementSet.has(s._id.toString())) continue;
+      const key = s.settlesEntryId.toString();
+      settledMap.set(key, (settledMap.get(key) || 0) + s.amountMinor);
+    }
+  }
+
+  const enrichedTransactions = transactions.map((t) => {
+    if (t.settlement === 'PENDING' && t.type !== 'REVERSAL') {
+      const key = t._id.toString();
+      const isReversed = reversedPendingSet.has(key);
+      const settledMinor = isReversed ? 0 : settledMap.get(key) || 0;
+      const remainingDueMinor = isReversed ? 0 : Math.max(0, t.amountMinor - settledMinor);
+      return {
+        ...t,
+        settledMinor,
+        remainingDueMinor,
+        isFullySettled: !isReversed && remainingDueMinor === 0,
+        isReversed,
+      };
+    }
+    return t;
+  });
+
   return {
-    transactions,
+    transactions: enrichedTransactions,
     pagination: {
       page: p,
       limit: l,
@@ -487,6 +779,13 @@ export async function listTransactions(ctx, query) {
  * Get single transaction details
  */
 export async function getTransactionById(ctx, id) {
+  if (!mongoose.Types.ObjectId.isValid(id)) {
+    const err = new Error('Transaction not found.');
+    err.status = 404;
+    err.code = 'NOT_FOUND';
+    throw err;
+  }
+
   const transaction = await Transaction.findOne({ _id: id, businessId: ctx.businessId })
     .populate('accountId', 'name kind')
     .populate('categoryId', 'name flow')

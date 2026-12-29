@@ -5,9 +5,51 @@ import Business from '../../models/business.model.js';
 import Account from '../../models/account.model.js';
 import Category from '../../models/category.model.js';
 import AuditEvent from '../../models/auditEvent.model.js';
+import Transaction from '../../models/transaction.model.js';
+import { postTransaction } from '../ledger/ledger.service.js';
 
 const JWT_SECRET = process.env.JWT_SECRET || 'local-business-ledger-dev-secret-key-3.8';
 const BCRYPT_SALT_ROUNDS = 10;
+
+function parseSalaryMinor(monthlySalaryMinor, monthlySalaryRupees) {
+  if (monthlySalaryMinor !== undefined && monthlySalaryMinor !== null && monthlySalaryMinor !== '') {
+    const val = Number(monthlySalaryMinor);
+    if (!Number.isInteger(val) || val < 0 || val > 1000000000) {
+      return { error: 'Monthly salary must be between ₹0 and ₹1,00,00,000.' };
+    }
+    return { value: val };
+  }
+  if (monthlySalaryRupees === undefined || monthlySalaryRupees === null || monthlySalaryRupees === '') {
+    return { value: 0 };
+  }
+  const str = String(monthlySalaryRupees).trim();
+  const parsed = Number(str);
+  const dec = str.includes('.') ? str.split('.')[1].length : 0;
+  if (Number.isNaN(parsed) || parsed < 0 || parsed > 10000000 || dec > 2) {
+    return { error: 'Monthly salary must be between ₹0 and ₹1,00,00,000 with at most 2 decimals.' };
+  }
+  return { value: Math.round(parsed * 100) };
+}
+
+function getMonthKeyAndLabel(dateOrKey) {
+  let year;
+  let monthIndex;
+  if (typeof dateOrKey === 'string' && /^\d{4}-\d{2}$/.test(dateOrKey.trim())) {
+    const [y, m] = dateOrKey.trim().split('-').map(Number);
+    year = y;
+    monthIndex = m - 1;
+  } else {
+    const d = dateOrKey ? new Date(dateOrKey) : new Date();
+    year = d.getFullYear();
+    monthIndex = d.getMonth();
+  }
+  const monthKey = `${year}-${String(monthIndex + 1).padStart(2, '0')}`;
+  const label = new Date(year, monthIndex, 1).toLocaleDateString('en-IN', {
+    month: 'long',
+    year: 'numeric',
+  });
+  return { monthKey, label, year, monthIndex };
+}
 
 /**
  * Register a new user and (if OWNER) initialize their business entity with default accounts & categories.
@@ -150,31 +192,10 @@ export async function register(req, res) {
         accounts: [cashAccount, bankAccount, upiAccount],
       });
     } else if (role === 'ADMIN') {
-      const user = new User({
-        name: name.trim(),
-        email: normalizedEmail,
-        passwordHash,
-        role: 'ADMIN',
-        status: 'ACTIVE',
-      });
-      await user.save();
-
-      const token = jwt.sign(
-        { userId: user._id, businessId: null, role: 'ADMIN' },
-        JWT_SECRET,
-        { expiresIn: '8h' }
-      );
-
-      return res.status(201).json({
-        success: true,
-        message: 'Administrator account registered.',
-        token,
-        user: {
-          id: user._id,
-          name: user.name,
-          email: user.email,
-          role: user.role,
-        },
+      return res.status(403).json({
+        success: false,
+        code: 'FORBIDDEN',
+        error: 'Administrator accounts cannot be self-registered. Contact system administration.',
       });
     } else {
       return res.status(403).json({
@@ -194,7 +215,7 @@ export async function register(req, res) {
  */
 export async function login(req, res) {
   try {
-    const { email, password } = req.body;
+    const { email, password, storeName } = req.body;
 
     if (!email || !password) {
       return res.status(422).json({
@@ -264,7 +285,13 @@ export async function login(req, res) {
     let business = null;
     let accounts = [];
     if (user.businessId) {
-      business = await Business.findById(user.businessId).lean();
+      business = await Business.findById(user.businessId);
+      const trimmedStoreName = typeof storeName === 'string' ? storeName.trim().slice(0, 120) : '';
+      if (business && trimmedStoreName && user.role === 'OWNER') {
+        business.name = trimmedStoreName;
+        await business.save();
+      }
+      if (business) business = business.toObject();
       accounts = await Account.find({ businessId: user.businessId, status: 'ACTIVE' }).lean();
     }
 
@@ -329,7 +356,7 @@ export async function getProfile(req, res) {
  */
 export async function createStaff(req, res) {
   try {
-    const { name, email, password } = req.body;
+    const { name, email, password, designation, monthlySalaryMinor, monthlySalaryRupees } = req.body;
 
     if (!name || !name.trim()) {
       return res.status(422).json({ success: false, code: 'VALIDATION_ERROR', error: 'Staff name is required.' });
@@ -341,6 +368,11 @@ export async function createStaff(req, res) {
       return res.status(422).json({ success: false, code: 'VALIDATION_ERROR', error: 'Password must be at least 8 characters long.' });
     }
 
+    const salaryCheck = parseSalaryMinor(monthlySalaryMinor, monthlySalaryRupees);
+    if (salaryCheck.error) {
+      return res.status(422).json({ success: false, code: 'VALIDATION_ERROR', error: salaryCheck.error });
+    }
+
     const normalizedEmail = email.trim().toLowerCase();
     const existing = await User.findOne({ email: normalizedEmail });
     if (existing) {
@@ -348,6 +380,7 @@ export async function createStaff(req, res) {
     }
 
     const passwordHash = await bcrypt.hash(password, BCRYPT_SALT_ROUNDS);
+    const cleanDesignation = designation && designation.trim() ? designation.trim().slice(0, 60) : 'Cashier';
 
     const staffUser = new User({
       name: name.trim(),
@@ -355,6 +388,8 @@ export async function createStaff(req, res) {
       passwordHash,
       role: 'STAFF',
       businessId: req.ctx.businessId,
+      designation: cleanDesignation,
+      monthlySalaryMinor: salaryCheck.value,
       status: 'ACTIVE',
     });
     await staffUser.save();
@@ -365,7 +400,13 @@ export async function createStaff(req, res) {
       action: 'STAFF_CREATED',
       entityType: 'User',
       entityId: staffUser._id,
-      after: { name: staffUser.name, email: staffUser.email, role: 'STAFF' },
+      after: {
+        name: staffUser.name,
+        email: staffUser.email,
+        role: 'STAFF',
+        designation: staffUser.designation,
+        monthlySalaryMinor: staffUser.monthlySalaryMinor,
+      },
       notes: `Staff account created by owner ${req.ctx.name}`,
     });
 
@@ -377,8 +418,257 @@ export async function createStaff(req, res) {
         name: staffUser.name,
         email: staffUser.email,
         role: staffUser.role,
+        designation: staffUser.designation,
+        monthlySalaryMinor: staffUser.monthlySalaryMinor,
         status: staffUser.status,
       },
+    });
+  } catch (err) {
+    return res.status(500).json({ success: false, code: 'SERVER_ERROR', error: err.message });
+  }
+}
+
+/**
+ * Update staff designation and monthly salary
+ */
+export async function updateStaffSalary(req, res) {
+  try {
+    const { staffId } = req.params;
+    const { designation, monthlySalaryMinor, monthlySalaryRupees } = req.body;
+
+    const staffUser = await User.findOne({ _id: staffId, businessId: req.ctx.businessId, role: 'STAFF' });
+    if (!staffUser) {
+      return res.status(404).json({ success: false, code: 'NOT_FOUND', error: 'Staff account not found in this business.' });
+    }
+
+    const salaryCheck = parseSalaryMinor(monthlySalaryMinor, monthlySalaryRupees);
+    if (salaryCheck.error) {
+      return res.status(422).json({ success: false, code: 'VALIDATION_ERROR', error: salaryCheck.error });
+    }
+
+    const before = {
+      designation: staffUser.designation || 'Cashier',
+      monthlySalaryMinor: staffUser.monthlySalaryMinor || 0,
+    };
+
+    if (designation !== undefined) {
+      staffUser.designation = designation.trim() ? designation.trim().slice(0, 60) : 'Cashier';
+    }
+    staffUser.monthlySalaryMinor = salaryCheck.value;
+    await staffUser.save();
+
+    await AuditEvent.create({
+      businessId: req.ctx.businessId,
+      actorId: req.ctx.userId,
+      action: 'STAFF_UPDATED',
+      entityType: 'User',
+      entityId: staffUser._id,
+      before,
+      after: {
+        designation: staffUser.designation,
+        monthlySalaryMinor: staffUser.monthlySalaryMinor,
+      },
+      notes: `Updated salary/designation for ${staffUser.name} by ${req.ctx.name}`,
+    });
+
+    return res.json({
+      success: true,
+      message: 'Staff salary details updated.',
+      staff: {
+        id: staffUser._id,
+        name: staffUser.name,
+        email: staffUser.email,
+        designation: staffUser.designation,
+        monthlySalaryMinor: staffUser.monthlySalaryMinor,
+        status: staffUser.status,
+      },
+    });
+  } catch (err) {
+    return res.status(500).json({ success: false, code: 'SERVER_ERROR', error: err.message });
+  }
+}
+
+/**
+ * Pay salary to a staff member by posting an immutable EXPENSE ledger transaction
+ */
+export async function payStaffSalary(req, res) {
+  try {
+    const { staffId } = req.params;
+    const {
+      accountId,
+      amountRupees,
+      amountMinor,
+      salaryMonth,
+      occurredOn,
+      paymentMethod = 'CASH',
+      reference = '',
+      notes = '',
+      confirmedSoftRules = [],
+      idempotencyKey,
+    } = req.body;
+
+    const staffUser = await User.findOne({ _id: staffId, businessId: req.ctx.businessId, role: 'STAFF' });
+    if (!staffUser) {
+      return res.status(404).json({ success: false, code: 'NOT_FOUND', error: 'Staff account not found in this business.' });
+    }
+
+    if (!accountId) {
+      return res.status(422).json({ success: false, code: 'VALIDATION_ERROR', error: 'Select the account to pay salary from.' });
+    }
+
+    // Default to staff's configured monthly salary if no explicit amount sent
+    let resolvedAmountMinor = amountMinor;
+    let resolvedAmountRupees = amountRupees;
+    if (
+      (resolvedAmountMinor === undefined || resolvedAmountMinor === null || resolvedAmountMinor === '') &&
+      (resolvedAmountRupees === undefined || resolvedAmountRupees === null || resolvedAmountRupees === '')
+    ) {
+      resolvedAmountMinor = staffUser.monthlySalaryMinor || 0;
+    }
+
+    // Ensure "Staff Wages & Daily Allowances" category exists for this business
+    let salaryCategory = await Category.findOne({
+      businessId: req.ctx.businessId,
+      name: 'Staff Wages & Daily Allowances',
+      flow: 'EXPENSE',
+    });
+    if (!salaryCategory) {
+      salaryCategory = await Category.create({
+        businessId: req.ctx.businessId,
+        name: 'Staff Wages & Daily Allowances',
+        flow: 'EXPENSE',
+        isActive: true,
+      });
+    } else if (!salaryCategory.isActive) {
+      salaryCategory.isActive = true;
+      await salaryCategory.save();
+    }
+
+    const { monthKey, label: monthLabel } = getMonthKeyAndLabel(salaryMonth || occurredOn || new Date());
+    const cleanRef = reference && reference.trim() ? reference.trim() : `SAL-${monthKey}`;
+    const finalRef = cleanRef.slice(0, 50);
+    const cleanNotes = notes && notes.trim() ? ` - ${notes.trim()}` : '';
+    const description = `Salary for ${staffUser.name} (${monthLabel})${cleanNotes}`.slice(0, 200);
+
+    const txnInput = {
+      accountId,
+      categoryId: salaryCategory._id.toString(),
+      type: 'EXPENSE',
+      direction: 'OUT',
+      ...(resolvedAmountMinor !== undefined && resolvedAmountMinor !== null && resolvedAmountMinor !== ''
+        ? { amountMinor: Number(resolvedAmountMinor) }
+        : { amountRupees: resolvedAmountRupees }),
+      occurredOn: occurredOn || new Date().toISOString().split('T')[0],
+      settlement: 'SETTLED',
+      description,
+      reference: finalRef,
+      paymentMethod,
+      partyName: staffUser.name,
+      staffId: staffUser._id,
+      confirmedSoftRules,
+      ...(idempotencyKey ? { idempotencyKey } : {}),
+    };
+
+    const result = await postTransaction(req.ctx, txnInput);
+
+    if (result.isDuplicate) {
+      return res.status(200).json({
+        success: true,
+        isDuplicate: true,
+        message: 'This salary payment was already recorded.',
+        transactionId: result.transactionId,
+        transaction: result.transaction,
+      });
+    }
+
+    return res.status(201).json({
+      success: true,
+      message: `Salary paid to ${staffUser.name} and posted to the ledger.`,
+      transactionId: result.transactionId,
+      auditEventId: result.auditEventId,
+      transaction: result.transaction,
+    });
+  } catch (err) {
+    if (err.code === 'SOFT_WARNING') {
+      return res.status(422).json({
+        success: false,
+        code: 'SOFT_WARNING',
+        error: err.message,
+        softWarnings: err.softWarnings,
+      });
+    }
+    if (err.code === 'VALIDATION_ERROR') {
+      return res.status(422).json({
+        success: false,
+        code: 'VALIDATION_ERROR',
+        error: err.message,
+        hardErrors: err.hardErrors,
+      });
+    }
+    return res.status(err.status || 500).json({
+      success: false,
+      code: err.code || 'SERVER_ERROR',
+      error: err.message,
+    });
+  }
+}
+
+/**
+ * Get salary payment history for a specific staff member (linked to immutable ledger)
+ */
+export async function getStaffSalaryHistory(req, res) {
+  try {
+    const { staffId } = req.params;
+    const staffUser = await User.findOne({ _id: staffId, businessId: req.ctx.businessId, role: 'STAFF' })
+      .select('-passwordHash')
+      .lean();
+
+    if (!staffUser) {
+      return res.status(404).json({ success: false, code: 'NOT_FOUND', error: 'Staff account not found in this business.' });
+    }
+
+    const payments = await Transaction.find({
+      businessId: req.ctx.businessId,
+      staffId: staffUser._id,
+      type: 'EXPENSE',
+    })
+      .populate('accountId', 'name kind')
+      .sort({ occurredOn: -1, createdAt: -1 })
+      .lean();
+
+    const paymentIds = payments.map((p) => p._id);
+    const reversals = paymentIds.length
+      ? await Transaction.find({
+          businessId: req.ctx.businessId,
+          type: 'REVERSAL',
+          reversesEntryId: { $in: paymentIds },
+        })
+          .select('reversesEntryId occurredOn description')
+          .lean()
+      : [];
+
+    const reversalMap = new Map(reversals.map((r) => [r.reversesEntryId.toString(), r]));
+
+    const enriched = payments.map((p) => {
+      const rev = reversalMap.get(p._id.toString());
+      return {
+        ...p,
+        accountName: p.accountId?.name || 'Deleted Account',
+        accountKind: p.accountId?.kind || '',
+        isReversed: !!rev,
+        reversal: rev || null,
+      };
+    });
+
+    const totalPaidMinor = enriched
+      .filter((p) => !p.isReversed)
+      .reduce((sum, p) => sum + p.amountMinor, 0);
+
+    return res.json({
+      success: true,
+      staff: staffUser,
+      totalPaidMinor,
+      payments: enriched,
     });
   } catch (err) {
     return res.status(500).json({ success: false, code: 'SERVER_ERROR', error: err.message });
@@ -397,7 +687,7 @@ export async function toggleStaffStatus(req, res) {
       return res.status(422).json({ success: false, code: 'VALIDATION_ERROR', error: 'Status must be ACTIVE or SUSPENDED.' });
     }
 
-    const staffUser = await User.findOne({ _id: staffId, businessId: req.ctx.businessId });
+    const staffUser = await User.findOne({ _id: staffId, businessId: req.ctx.businessId, role: 'STAFF' });
     if (!staffUser) {
       return res.status(404).json({ success: false, code: 'NOT_FOUND', error: 'Staff account not found in this business.' });
     }
@@ -433,7 +723,7 @@ export async function toggleStaffStatus(req, res) {
 }
 
 /**
- * List staff accounts for current business
+ * List staff accounts for current business with derived salary summaries
  */
 export async function listStaff(req, res) {
   try {
@@ -442,7 +732,102 @@ export async function listStaff(req, res) {
       .sort({ createdAt: -1 })
       .lean();
 
-    return res.json({ success: true, staff });
+    const { monthKey, label: monthLabel, year, monthIndex } = getMonthKeyAndLabel(req.query.month || new Date());
+    const startOfMonth = new Date(year, monthIndex, 1);
+    const startOfNextMonth = new Date(year, monthIndex + 1, 1);
+
+    const staffIds = staff.map((s) => s._id);
+    const salaryTxns = staffIds.length
+      ? await Transaction.find({
+          businessId: req.ctx.businessId,
+          staffId: { $in: staffIds },
+          type: 'EXPENSE',
+        })
+          .select('staffId amountMinor occurredOn reference description')
+          .lean()
+      : [];
+
+    const txnIds = salaryTxns.map((t) => t._id);
+    const reversals = txnIds.length
+      ? await Transaction.find({
+          businessId: req.ctx.businessId,
+          type: 'REVERSAL',
+          reversesEntryId: { $in: txnIds },
+        })
+          .select('reversesEntryId')
+          .lean()
+      : [];
+    const reversedSet = new Set(reversals.map((r) => r.reversesEntryId.toString()));
+
+    const statsMap = new Map();
+    for (const s of staff) {
+      statsMap.set(s._id.toString(), {
+        paidThisMonthMinor: 0,
+        totalPaidMinor: 0,
+        paymentCount: 0,
+        lastPaidOn: null,
+      });
+    }
+
+    for (const txn of salaryTxns) {
+      if (reversedSet.has(txn._id.toString())) continue;
+      const key = txn.staffId.toString();
+      const stat = statsMap.get(key);
+      if (!stat) continue;
+
+      stat.totalPaidMinor += txn.amountMinor;
+      stat.paymentCount += 1;
+      if (!stat.lastPaidOn || new Date(txn.occurredOn) > new Date(stat.lastPaidOn)) {
+        stat.lastPaidOn = txn.occurredOn;
+      }
+
+      const refMatchesMonth = txn.reference && txn.reference.includes(`SAL-${monthKey}`);
+      const descMatchesMonth = txn.description && txn.description.includes(`(${monthLabel})`);
+      const txnDate = new Date(txn.occurredOn);
+      const dateInMonth = !txn.reference?.startsWith('SAL-') && txnDate >= startOfMonth && txnDate < startOfNextMonth;
+
+      if (refMatchesMonth || descMatchesMonth || dateInMonth) {
+        stat.paidThisMonthMinor += txn.amountMinor;
+      }
+    }
+
+    const enrichedStaff = staff.map((s) => {
+      const stat = statsMap.get(s._id.toString());
+      const monthlySalaryMinor = s.monthlySalaryMinor || 0;
+      const remainingThisMonthMinor = Math.max(0, monthlySalaryMinor - stat.paidThisMonthMinor);
+      return {
+        ...s,
+        designation: s.designation || 'Cashier',
+        monthlySalaryMinor,
+        paidThisMonthMinor: stat.paidThisMonthMinor,
+        remainingThisMonthMinor,
+        totalPaidMinor: stat.totalPaidMinor,
+        paymentCount: stat.paymentCount,
+        lastPaidOn: stat.lastPaidOn,
+      };
+    });
+
+    const summary = enrichedStaff.reduce(
+      (acc, s) => {
+        if (s.status === 'ACTIVE') {
+          acc.activeStaff += 1;
+          acc.totalMonthlyPayrollMinor += s.monthlySalaryMinor;
+          acc.totalRemainingMinor += s.remainingThisMonthMinor;
+        }
+        acc.totalPaidThisMonthMinor += s.paidThisMonthMinor;
+        return acc;
+      },
+      {
+        monthKey,
+        monthLabel,
+        activeStaff: 0,
+        totalMonthlyPayrollMinor: 0,
+        totalPaidThisMonthMinor: 0,
+        totalRemainingMinor: 0,
+      }
+    );
+
+    return res.json({ success: true, staff: enrichedStaff, summary });
   } catch (err) {
     return res.status(500).json({ success: false, code: 'SERVER_ERROR', error: err.message });
   }

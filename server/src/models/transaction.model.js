@@ -115,6 +115,18 @@ const transactionSchema = new mongoose.Schema(
       ref: 'User',
       required: true,
     },
+    staffId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
+      index: true,
+    },
+    settlesEntryId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Transaction',
+      default: null,
+      index: true,
+    },
   },
   {
     timestamps: true,
@@ -133,10 +145,17 @@ transactionSchema.index(
   { unique: true, partialFilterExpression: { idempotencyKey: { $type: 'string' } } }
 );
 
-// Reversal guard: an entry can be reversed at most once (partial index on actual ObjectId)
+// Reversal guard: an entry can be reversed at most once (ONLY for type='REVERSAL'; multiple partial REFUNDs allowed!)
 transactionSchema.index(
   { reversesEntryId: 1 },
-  { unique: true, partialFilterExpression: { reversesEntryId: { $type: 'objectId' } } }
+  {
+    unique: true,
+    name: 'unique_reversal_per_entry',
+    partialFilterExpression: {
+      reversesEntryId: { $type: 'objectId' },
+      type: 'REVERSAL',
+    },
+  }
 );
 
 // Composite index for period reporting and settlement filtering

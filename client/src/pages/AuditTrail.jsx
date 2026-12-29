@@ -4,7 +4,7 @@ import { fetchAuditLogs } from '../api/adminApi';
 import { History, ShieldCheck, Lock, Search, Filter } from 'lucide-react';
 
 export default function AuditTrail() {
-  const { token, isAdmin } = useAuth();
+  const { token, isAdmin, dataVersion } = useAuth();
 
   const [events, setEvents] = useState([]);
   const [totalCount, setTotalCount] = useState(0);
@@ -32,7 +32,7 @@ export default function AuditTrail() {
 
   useEffect(() => {
     loadAuditLogs();
-  }, [token, actionFilter]);
+  }, [token, actionFilter, dataVersion]);
 
   return (
     <div className="space-y-6">

@@ -7,6 +7,9 @@ import ProofModal from '../components/ProofModal';
 import ReversalModal from '../components/ReversalModal';
 import AdjustmentModal from '../components/AdjustmentModal';
 import TransferModal from '../components/TransferModal';
+import SettleModal from '../components/SettleModal';
+import PendingDuesModal from '../components/PendingDuesModal';
+import { formatINRMinor } from '../utils/formatCurrency';
 import {
   Wallet,
   ArrowDownLeft,
@@ -24,7 +27,7 @@ import {
 } from 'lucide-react';
 
 export default function Dashboard({ onOpenQuickEntry }) {
-  const { token, business, isOwner } = useAuth();
+  const { token, business, isOwner, dataVersion } = useAuth();
 
   const [summary, setSummary] = useState(null);
   const [recentTxns, setRecentTxns] = useState([]);
@@ -34,11 +37,13 @@ export default function Dashboard({ onOpenQuickEntry }) {
   const [proofAccount, setProofAccount] = useState(null);
   const [reversalTxn, setReversalTxn] = useState(null);
   const [adjustTxn, setAdjustTxn] = useState(null);
+  const [settleTxn, setSettleTxn] = useState(null);
+  const [duesMode, setDuesMode] = useState(null); // 'IN' | 'OUT' | null
   const [isTransferOpen, setIsTransferOpen] = useState(false);
 
   const loadData = async () => {
     if (!token) return;
-    setLoading(true);
+    if (!summary) setLoading(true);
     try {
       const [sumRes, txnRes] = await Promise.all([
         fetchBusinessSummary(token),
@@ -55,7 +60,7 @@ export default function Dashboard({ onOpenQuickEntry }) {
 
   useEffect(() => {
     loadData();
-  }, [token]);
+  }, [token, dataVersion]);
 
   return (
     <div className="space-y-6">
@@ -99,10 +104,10 @@ export default function Dashboard({ onOpenQuickEntry }) {
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <StatCard
           title="Total Cash & Bank"
-          value={`₹${summary?.totals?.totalCashAndBankRupees || '0.00'}`}
+          value={formatINRMinor(summary?.totals?.totalCashAndBankMinor || 0)}
           subtext="Combined liquid assets across all accounts"
           icon={Wallet}
-          color="emerald"
+          color={(summary?.totals?.totalCashAndBankMinor || 0) >= 0 ? 'emerald' : 'rose'}
           onProve={
             summary?.accounts?.[0]
               ? () => setProofAccount(summary.accounts[0])
@@ -113,7 +118,7 @@ export default function Dashboard({ onOpenQuickEntry }) {
 
         <StatCard
           title="Period Inflow (Sales)"
-          value={`₹${summary?.totals?.periodIncomeRupees || '0.00'}`}
+          value={formatINRMinor(summary?.totals?.periodIncomeMinor || 0)}
           subtext="Gross collections (Last 30 Days)"
           icon={ArrowDownLeft}
           color="indigo"
@@ -121,7 +126,7 @@ export default function Dashboard({ onOpenQuickEntry }) {
 
         <StatCard
           title="Period Outflow (Expenses)"
-          value={`₹${summary?.totals?.periodExpenseRupees || '0.00'}`}
+          value={formatINRMinor(summary?.totals?.periodExpenseMinor || 0)}
           subtext="Purchases, utilities, wages & refunds"
           icon={ArrowUpRight}
           color="rose"
@@ -129,7 +134,7 @@ export default function Dashboard({ onOpenQuickEntry }) {
 
         <StatCard
           title="Net Cash Flow"
-          value={`₹${summary?.totals?.netPeriodCashFlowRupees || '0.00'}`}
+          value={formatINRMinor(summary?.totals?.netPeriodCashFlowMinor || 0)}
           subtext="Net liquidity growth for this period"
           icon={TrendingUp}
           color={
@@ -167,11 +172,19 @@ export default function Dashboard({ onOpenQuickEntry }) {
                   </span>
                 </div>
 
-                <div className="text-2xl font-black font-mono text-slate-900 dark:text-white mt-1">
-                  ₹{acc.balanceRupees}
+                <div
+                  className={`text-2xl font-black font-mono mt-1 ${
+                    acc.balanceMinor < 0
+                      ? 'text-rose-500'
+                      : 'text-slate-900 dark:text-white'
+                  }`}
+                >
+                  {formatINRMinor(acc.balanceMinor)}
                 </div>
                 <div className="text-[11px] text-slate-400 mt-1 flex items-center justify-between">
-                  <span>{acc.entryCount} posted transactions</span>
+                  <span>
+                    {acc.entryCount} posted {acc.entryCount === 1 ? 'transaction' : 'transactions'}
+                  </span>
                   <span>{acc.balanceMinor} paise</span>
                 </div>
               </div>
@@ -193,35 +206,43 @@ export default function Dashboard({ onOpenQuickEntry }) {
 
       {/* Credit & Unsettled Dues Bar */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/20 flex items-center justify-between">
+        <button
+          type="button"
+          onClick={() => setDuesMode('IN')}
+          className="text-left p-4 rounded-2xl bg-amber-500/10 hover:bg-amber-500/15 border border-amber-500/20 hover:border-amber-500/40 flex items-center justify-between transition-all cursor-pointer"
+        >
           <div>
             <span className="text-[11px] font-bold uppercase text-amber-700 dark:text-amber-400 block">
               Customer Credit Dues (Receivables)
             </span>
             <div className="text-xl font-black font-mono text-amber-800 dark:text-amber-300 mt-0.5">
-              ₹{summary?.totals?.customerDuesRupees || '0.00'}
+              {formatINRMinor(summary?.totals?.customerDuesMinor || 0)}
             </div>
-            <p className="text-[10px] text-amber-600/80 dark:text-amber-400/80">
-              Tabs & credit sales pending customer settlement
+            <p className="text-[10px] text-amber-600/80 dark:text-amber-400/80 font-semibold">
+              Click to view who owes you &amp; settle →
             </p>
           </div>
           <Receipt className="w-8 h-8 text-amber-500/40" />
-        </div>
+        </button>
 
-        <div className="p-4 rounded-2xl bg-purple-500/10 border border-purple-500/20 flex items-center justify-between">
+        <button
+          type="button"
+          onClick={() => setDuesMode('OUT')}
+          className="text-left p-4 rounded-2xl bg-purple-500/10 hover:bg-purple-500/15 border border-purple-500/20 hover:border-purple-500/40 flex items-center justify-between transition-all cursor-pointer"
+        >
           <div>
             <span className="text-[11px] font-bold uppercase text-purple-700 dark:text-purple-400 block">
               Supplier Payables (Outstanding Dues)
             </span>
             <div className="text-xl font-black font-mono text-purple-800 dark:text-purple-300 mt-0.5">
-              ₹{summary?.totals?.supplierPayablesRupees || '0.00'}
+              {formatINRMinor(summary?.totals?.supplierPayablesMinor || 0)}
             </div>
-            <p className="text-[10px] text-purple-600/80 dark:text-purple-400/80">
-              Purchases pending supplier settlement
+            <p className="text-[10px] text-purple-600/80 dark:text-purple-400/80 font-semibold">
+              Click to view whom you owe &amp; settle →
             </p>
           </div>
           <Building className="w-8 h-8 text-purple-500/40" />
-        </div>
+        </button>
       </div>
 
       {/* Recent Ledger Entries */}
@@ -288,34 +309,73 @@ export default function Dashboard({ onOpenQuickEntry }) {
                       <span className="font-semibold text-slate-800 dark:text-slate-200">
                         {t.description}
                       </span>
-                      {t.partyName && (
-                        <span className="text-[10px] text-slate-400 block font-normal">
-                          Party: {t.partyName}
-                        </span>
-                      )}
+                      <div className="text-[10px] text-slate-400 flex flex-wrap items-center gap-2 mt-0.5">
+                        {t.partyName ? (
+                          <span className="font-bold text-slate-600 dark:text-slate-300">
+                            {t.direction === 'IN' ? 'Customer' : 'Supplier'}: {t.partyName}
+                          </span>
+                        ) : t.settlement === 'PENDING' ? (
+                          <span className="font-bold text-amber-600 dark:text-amber-400">
+                            {t.direction === 'IN' ? 'Customer not specified' : 'Supplier not specified'}
+                          </span>
+                        ) : null}
+                        {t.partyPhone && <span className="font-mono">📞 {t.partyPhone}</span>}
+                        {t.reference && <span className="font-mono">[{t.reference}]</span>}
+                      </div>
                     </td>
                     <td
-                      className={`py-3 px-4 text-right font-bold text-sm ${
+                      className={`py-3 px-4 text-right font-bold text-sm whitespace-nowrap ${
                         t.direction === 'IN'
                           ? 'text-emerald-600 dark:text-emerald-400'
                           : 'text-rose-500'
                       }`}
                     >
-                      {t.direction === 'IN' ? '+' : '-'}₹{(t.amountMinor / 100).toFixed(2)}
+                      {t.direction === 'IN' ? '+' : '-'}{formatINRMinor(t.amountMinor)}
                     </td>
                     <td className="py-3 px-4 text-center font-sans">
-                      <span
-                        className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                          t.settlement === 'SETTLED'
-                            ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
-                            : 'bg-amber-500/10 text-amber-500'
-                        }`}
-                      >
-                        {t.settlement}
-                      </span>
+                      {t.settlement === 'PENDING' && t.isReversed ? (
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-500/10 text-rose-500">
+                          REVERSED
+                        </span>
+                      ) : t.settlement === 'PENDING' && t.isFullySettled ? (
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
+                          SETTLED
+                        </span>
+                      ) : t.settlement === 'PENDING' && (t.settledMinor || 0) > 0 ? (
+                        <div>
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-600 dark:text-amber-400">
+                            PARTIAL
+                          </span>
+                          <div className="text-[9px] font-mono text-amber-600 dark:text-amber-400 mt-0.5">
+                            Due {formatINRMinor(t.remainingDueMinor)}
+                          </div>
+                        </div>
+                      ) : (
+                        <span
+                          className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                            t.settlement === 'SETTLED'
+                              ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
+                              : 'bg-amber-500/10 text-amber-500'
+                          }`}
+                        >
+                          {t.settlement}
+                        </span>
+                      )}
                     </td>
-                    <td className="py-3 px-4 text-right space-x-1 font-sans">
-                      {isOwner && t.type !== 'REVERSAL' && !t.reversesEntryId && (
+                    <td className="py-3 px-4 text-right space-x-1 font-sans whitespace-nowrap">
+                      {t.settlement === 'PENDING' &&
+                        !t.isReversed &&
+                        !t.isFullySettled &&
+                        (t.remainingDueMinor === undefined || t.remainingDueMinor > 0) && (
+                          <button
+                            onClick={() => setSettleTxn(t)}
+                            title="Settle Pending Amount"
+                            className="px-2 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] font-bold transition-colors mr-1"
+                          >
+                            Settle
+                          </button>
+                        )}
+                      {isOwner && t.type !== 'REVERSAL' && (
                         <>
                           <button
                             onClick={() => setReversalTxn(t)}
@@ -356,9 +416,6 @@ export default function Dashboard({ onOpenQuickEntry }) {
         <ReversalModal
           transaction={reversalTxn}
           onClose={() => setReversalTxn(null)}
-          onSuccess={() => {
-            loadData();
-          }}
         />
       )}
 
@@ -367,9 +424,6 @@ export default function Dashboard({ onOpenQuickEntry }) {
         <AdjustmentModal
           transaction={adjustTxn}
           onClose={() => setAdjustTxn(null)}
-          onSuccess={() => {
-            loadData();
-          }}
         />
       )}
 
@@ -377,8 +431,27 @@ export default function Dashboard({ onOpenQuickEntry }) {
       <TransferModal
         isOpen={isTransferOpen}
         onClose={() => setIsTransferOpen(false)}
-        onSuccess={() => loadData()}
       />
+
+      {/* Settle Pending Modal */}
+      {settleTxn && (
+        <SettleModal
+          transaction={settleTxn}
+          onClose={() => setSettleTxn(null)}
+        />
+      )}
+
+      {/* Pending Dues / Who Owes Modal */}
+      {duesMode && (
+        <PendingDuesModal
+          mode={duesMode}
+          onClose={() => setDuesMode(null)}
+          onSelectSettle={(t) => {
+            setDuesMode(null);
+            setSettleTxn(t);
+          }}
+        />
+      )}
     </div>
   );
 }

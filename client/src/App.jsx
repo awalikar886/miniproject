@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { ThemeProvider } from './context/ThemeContext';
+import { CheckCircle2 } from 'lucide-react';
 
 import Navbar from './components/Navbar';
 import Sidebar from './components/Sidebar';
@@ -13,7 +14,6 @@ import Ledger from './pages/Ledger';
 import Accounts from './pages/Accounts';
 import Statement from './pages/Statement';
 import Reconciliation from './pages/Reconciliation';
-import AiExplainer from './pages/AiExplainer';
 import Reports from './pages/Reports';
 import AuditTrail from './pages/AuditTrail';
 import StaffManagement from './pages/StaffManagement';
@@ -22,8 +22,14 @@ import Login from './pages/Login';
 import Register from './pages/Register';
 
 function ProtectedLayout() {
-  const { isAuthenticated, loading } = useAuth();
+  const { isAuthenticated, loading, notifyDataChanged } = useAuth();
   const [isQuickEntryOpen, setIsQuickEntryOpen] = useState(false);
+  const [toast, setToast] = useState(null);
+
+  const showToast = (message) => {
+    setToast(message);
+    setTimeout(() => setToast(null), 3200);
+  };
 
   if (loading) {
     return (
@@ -52,7 +58,6 @@ function ProtectedLayout() {
             <Route path="/accounts" element={<Accounts />} />
             <Route path="/statement" element={<Statement />} />
             <Route path="/reconciliation" element={<Reconciliation />} />
-            <Route path="/ai-explainer" element={<AiExplainer />} />
             <Route path="/reports" element={<Reports />} />
             <Route path="/audit" element={<AuditTrail />} />
             <Route path="/staff" element={<StaffManagement />} />
@@ -65,10 +70,22 @@ function ProtectedLayout() {
       <QuickEntryModal
         isOpen={isQuickEntryOpen}
         onClose={() => setIsQuickEntryOpen(false)}
-        onSuccess={() => {
-          // Trigger re-render or notification
+        onSuccess={(res) => {
+          notifyDataChanged();
+          showToast(
+            res?.transaction?.reference
+              ? `Saved! Receipt #${res.transaction.reference} · Balances updated.`
+              : 'Saved! Balances & ledger updated.'
+          );
         }}
       />
+
+      {toast && (
+        <div className="fixed bottom-5 right-5 z-50 px-4 py-2.5 rounded-xl bg-emerald-600 text-white text-xs font-bold shadow-xl flex items-center gap-2 animate-fade-in">
+          <CheckCircle2 className="w-4 h-4" />
+          <span>{toast}</span>
+        </div>
+      )}
     </div>
   );
 }

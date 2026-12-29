@@ -1,3 +1,4 @@
+import mongoose from 'mongoose';
 import Account from '../../models/account.model.js';
 import Category from '../../models/category.model.js';
 import Transaction from '../../models/transaction.model.js';
@@ -17,7 +18,7 @@ export const HARD_RULES = [
   'R-12',
 ];
 
-export const SOFT_RULES = ['R-13', 'R-14', 'R-15', 'R-16'];
+export const SOFT_RULES = ['R-13', 'R-14', 'R-15', 'R-16', 'R-17'];
 
 /**
  * Validates a transaction entry against rules R-01 to R-16.
@@ -45,27 +46,32 @@ export async function validateTransactionInput(ctx, input) {
     reversesEntryId,
     adjustedEntryId,
     idempotencyKey,
+    staffId,
+    settlesEntryId,
     confirmedSoftRules = [],
   } = input;
 
   // Amount parsing: accept amountMinor (in paise) or amountRupees (e.g. 500.50)
   let amountMinor = input.amountMinor;
   if (amountMinor === undefined && input.amountRupees !== undefined) {
-    const parsedRupees = parseFloat(input.amountRupees);
-    if (!isNaN(parsedRupees)) {
-      // Check decimal places
-      const str = input.amountRupees.toString();
-      const dec = str.includes('.') ? str.split('.')[1].length : 0;
-      if (dec > 2) {
-        hardErrors.push({
-          rule: 'R-02',
-          field: 'amount',
-          message: 'Amount must be between ₹0.01 and ₹1,00,00,000 with at most 2 decimals.',
-        });
-      }
-      amountMinor = Math.round(parsedRupees * 100);
-    } else {
+    const str = input.amountRupees.toString().trim();
+    if (!/^-?\d+(\.\d+)?$/.test(str)) {
       amountMinor = NaN;
+    } else {
+      const parsedRupees = Number(str);
+      if (!Number.isNaN(parsedRupees)) {
+        const dec = str.includes('.') ? str.split('.')[1].length : 0;
+        if (dec > 2) {
+          hardErrors.push({
+            rule: 'R-02',
+            field: 'amount',
+            message: 'Amount must be between ₹0.01 and ₹1,00,00,000 with at most 2 decimals.',
+          });
+        }
+        amountMinor = Math.round(parsedRupees * 100);
+      } else {
+        amountMinor = NaN;
+      }
     }
   }
 
@@ -155,11 +161,11 @@ export async function validateTransactionInput(ctx, input) {
 
   // R-07: Ownership checks - account belongs to ctx.businessId
   let accountDoc = null;
-  if (!accountId) {
+  if (!accountId || !mongoose.Types.ObjectId.isValid(accountId)) {
     hardErrors.push({
       rule: 'R-07',
       field: 'accountId',
-      message: 'Account is required.',
+      message: accountId ? 'Invalid account identifier.' : 'Account is required.',
     });
   } else {
     accountDoc = await Account.findOne({ _id: accountId, businessId: ctx.businessId });
@@ -174,13 +180,21 @@ export async function validateTransactionInput(ctx, input) {
 
   // Category check if provided
   if (categoryId) {
-    const catDoc = await Category.findOne({ _id: categoryId, businessId: ctx.businessId });
-    if (!catDoc || !catDoc.isActive) {
+    if (!mongoose.Types.ObjectId.isValid(categoryId)) {
       hardErrors.push({
         rule: 'R-06',
         field: 'categoryId',
         message: 'Choose a valid active category.',
       });
+    } else {
+      const catDoc = await Category.findOne({ _id: categoryId, businessId: ctx.businessId });
+      if (!catDoc || !catDoc.isActive) {
+        hardErrors.push({
+          rule: 'R-06',
+          field: 'categoryId',
+          message: 'Choose a valid active category.',
+        });
+      }
     }
   }
 
@@ -214,7 +228,7 @@ export async function validateTransactionInput(ctx, input) {
 
   // R-08 & R-09: Refund validation
   if (type === 'REFUND') {
-    if (!reversesEntryId) {
+    if (!reversesEntryId || !mongoose.Types.ObjectId.isValid(reversesEntryId)) {
       hardErrors.push({
         rule: 'R-08',
         field: 'reversesEntryId',
@@ -233,24 +247,30 @@ export async function validateTransactionInput(ctx, input) {
           message: 'A refund must refer to an existing sale of your business.',
         });
       } else {
-        // Calculate prior refunds for this sale
-        const priorRefunds = await Transaction.aggregate([
-          {
-            $match: {
-              businessId: originalSale.businessId,
-              reversesEntryId: originalSale._id,
-              type: 'REFUND',
-            },
-          },
-          {
-            $group: {
-              _id: null,
-              totalRefundedMinor: { $sum: '$amountMinor' },
-            },
-          },
-        ]);
+        // Calculate prior non-reversed refunds for this sale
+        const priorRefundDocs = await Transaction.find({
+          businessId: originalSale.businessId,
+          reversesEntryId: originalSale._id,
+          type: 'REFUND',
+        })
+          .select('_id amountMinor')
+          .lean();
 
-        const totalAlreadyRefunded = priorRefunds.length > 0 ? priorRefunds[0].totalRefundedMinor : 0;
+        const refundIds = priorRefundDocs.map((r) => r._id);
+        const refundReversals = refundIds.length
+          ? await Transaction.find({
+              businessId: originalSale.businessId,
+              type: 'REVERSAL',
+              reversesEntryId: { $in: refundIds },
+            })
+              .select('reversesEntryId')
+              .lean()
+          : [];
+        const reversedRefundSet = new Set(refundReversals.map((r) => r.reversesEntryId.toString()));
+
+        const totalAlreadyRefunded = priorRefundDocs
+          .filter((r) => !reversedRefundSet.has(r._id.toString()))
+          .reduce((sum, r) => sum + r.amountMinor, 0);
         const remainingMinor = originalSale.amountMinor - totalAlreadyRefunded;
 
         if (amountMinor > remainingMinor) {
@@ -292,24 +312,56 @@ export async function validateTransactionInput(ctx, input) {
       }
     }
 
-    // R-15: Possible duplicate within 10 minutes
-    if (!confirmedSoftRules.includes('R-15')) {
+    // R-15: Possible duplicate within 10 minutes (match account, date, category, amount, type, description, partyName & reference; ignore reversed)
+    if (!confirmedSoftRules.includes('R-15') && parsedDate && description) {
       const tenMinutesAgo = new Date(Date.now() - 10 * 60 * 1000);
-      const possibleDuplicate = await Transaction.findOne({
+      const dayStart = new Date(parsedDate);
+      dayStart.setHours(0, 0, 0, 0);
+      const dayEnd = new Date(parsedDate);
+      dayEnd.setHours(23, 59, 59, 999);
+      const escapeRx = (s) => (s || '').trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const escapedDesc = escapeRx(description);
+      const escapedParty = escapeRx(partyName);
+      const escapedRef = escapeRx(reference);
+      const refFilter = escapedRef
+        ? { $regex: `^${escapedRef}$`, $options: 'i' }
+        : { $regex: '^(|(RCP|EXP|REF|PAY|TRF|OPN|ADJ|REV)-\\d{8}-\\d+)$', $options: 'i' };
+
+      const candidates = await Transaction.find({
         businessId: ctx.businessId,
+        accountId,
         type,
         amountMinor,
         categoryId: categoryId || null,
+        occurredOn: { $gte: dayStart, $lte: dayEnd },
+        description: { $regex: `^${escapedDesc}$`, $options: 'i' },
+        partyName: { $regex: `^${escapedParty}$`, $options: 'i' },
+        reference: refFilter,
         createdAt: { $gte: tenMinutesAgo },
-      });
+      })
+        .select('_id')
+        .lean();
 
-      if (possibleDuplicate) {
-        softWarnings.push({
-          rule: 'R-15',
-          field: 'duplicate',
-          message: `This looks like a duplicate of entry ${possibleDuplicate._id}. Save anyway?`,
-          duplicateId: possibleDuplicate._id,
-        });
+      if (candidates.length > 0) {
+        const candidateIds = candidates.map((c) => c._id);
+        const reversals = await Transaction.find({
+          businessId: ctx.businessId,
+          type: 'REVERSAL',
+          reversesEntryId: { $in: candidateIds },
+        })
+          .select('reversesEntryId')
+          .lean();
+        const reversedSet = new Set(reversals.map((r) => r.reversesEntryId.toString()));
+        const activeDuplicate = candidates.find((c) => !reversedSet.has(c._id.toString()));
+
+        if (activeDuplicate) {
+          softWarnings.push({
+            rule: 'R-15',
+            field: 'duplicate',
+            message: `This looks like a duplicate of entry ${activeDuplicate._id}. Save anyway?`,
+            duplicateId: activeDuplicate._id,
+          });
+        }
       }
     }
 
@@ -324,6 +376,66 @@ export async function validateTransactionInput(ctx, input) {
         field: 'reference',
         message: 'No reference given. Add one so the payment can be traced.',
       });
+    }
+
+    // R-17: Insufficient balance / negative balance warning on SETTLED OUT entries
+    if (
+      settlement === 'SETTLED' &&
+      direction === 'OUT' &&
+      type !== 'REVERSAL' &&
+      accountDoc &&
+      !confirmedSoftRules.includes('R-17')
+    ) {
+      const balAgg = await Transaction.aggregate([
+        {
+          $match: {
+            businessId: new mongoose.Types.ObjectId(ctx.businessId),
+            accountId: accountDoc._id,
+            settlement: 'SETTLED',
+          },
+        },
+        {
+          $group: {
+            _id: null,
+            totalInMinor: {
+              $sum: { $cond: [{ $eq: ['$direction', 'IN'] }, '$amountMinor', 0] },
+            },
+            totalOutMinor: {
+              $sum: { $cond: [{ $eq: ['$direction', 'OUT'] }, '$amountMinor', 0] },
+            },
+          },
+        },
+      ]);
+
+      const currentBalanceMinor =
+        balAgg.length > 0 ? balAgg[0].totalInMinor - balAgg[0].totalOutMinor : 0;
+      const projectedMinor = currentBalanceMinor - amountMinor;
+
+      if (projectedMinor < 0) {
+        const curStr = new Intl.NumberFormat('en-IN', {
+          style: 'currency',
+          currency: 'INR',
+          minimumFractionDigits: 2,
+        }).format(currentBalanceMinor / 100);
+        const outStr = new Intl.NumberFormat('en-IN', {
+          style: 'currency',
+          currency: 'INR',
+          minimumFractionDigits: 2,
+        }).format(amountMinor / 100);
+        const projStr = new Intl.NumberFormat('en-IN', {
+          style: 'currency',
+          currency: 'INR',
+          minimumFractionDigits: 2,
+        }).format(projectedMinor / 100);
+
+        softWarnings.push({
+          rule: 'R-17',
+          field: 'amount',
+          message: `Insufficient balance: ${accountDoc.name} currently holds ${curStr}. Posting ${outStr} out will make it ${projStr}. Add an Opening Balance first or confirm to continue.`,
+          currentBalanceMinor,
+          projectedMinor,
+        });
+      }
     }
   }
 
@@ -349,6 +461,8 @@ export async function validateTransactionInput(ctx, input) {
       ...(reversesEntryId ? { reversesEntryId } : {}),
       ...(adjustedEntryId ? { adjustedEntryId } : {}),
       ...(idempotencyKey ? { idempotencyKey } : {}),
+      ...(staffId ? { staffId } : {}),
+      ...(settlesEntryId ? { settlesEntryId } : {}),
       createdBy: ctx.userId,
     },
   };

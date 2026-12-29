@@ -4,7 +4,7 @@ import { adjustTransaction } from '../api/ledgerApi';
 import { Sliders, AlertTriangle, X, Lock } from 'lucide-react';
 
 export default function AdjustmentModal({ transaction, onClose, onSuccess }) {
-  const { token } = useAuth();
+  const { token, notifyDataChanged } = useAuth();
   const [correctedRupees, setCorrectedRupees] = useState(
     transaction ? (transaction.amountMinor / 100).toFixed(2) : ''
   );
@@ -36,6 +36,7 @@ export default function AdjustmentModal({ transaction, onClose, onSuccess }) {
         reason: reason.trim(),
       });
       if (res.success) {
+        notifyDataChanged();
         onSuccess && onSuccess(res);
         onClose();
       } else {

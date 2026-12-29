@@ -5,7 +5,11 @@ let mongod = null;
 
 export async function initTestDb() {
   if (!mongod) {
-    mongod = await MongoMemoryServer.create();
+    mongod = await MongoMemoryServer.create({
+      instance: {
+        launchTimeout: 30000,
+      },
+    });
     const uri = mongod.getUri();
     if (mongoose.connection.readyState !== 1) {
       await mongoose.connect(uri);

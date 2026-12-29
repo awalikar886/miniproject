@@ -4,7 +4,7 @@ import { reverseTransaction } from '../api/ledgerApi';
 import { RotateCcw, AlertTriangle, X, Lock } from 'lucide-react';
 
 export default function ReversalModal({ transaction, onClose, onSuccess }) {
-  const { token } = useAuth();
+  const { token, notifyDataChanged } = useAuth();
   const [reason, setReason] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
@@ -23,6 +23,7 @@ export default function ReversalModal({ transaction, onClose, onSuccess }) {
     try {
       const res = await reverseTransaction(token, transaction._id, reason.trim());
       if (res.success) {
+        notifyDataChanged();
         onSuccess && onSuccess(res);
         onClose();
       } else {

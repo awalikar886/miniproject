@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { loginUser, fetchProfile } from '../api/authApi';
 
 const AuthContext = createContext();
@@ -16,6 +16,11 @@ export function AuthProvider({ children }) {
   const [accounts, setAccounts] = useState([]);
   const [categories, setCategories] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [dataVersion, setDataVersion] = useState(0);
+
+  const notifyDataChanged = useCallback(() => {
+    setDataVersion((v) => v + 1);
+  }, []);
 
   // Load profile when token exists
   useEffect(() => {
@@ -40,8 +45,8 @@ export function AuthProvider({ children }) {
     }
   }, [token]);
 
-  const login = async (email, password) => {
-    const res = await loginUser(email, password);
+  const login = async (email, password, storeName) => {
+    const res = await loginUser(email, password, storeName);
     if (res.success) {
       setToken(res.token);
       setUser(res.user);
@@ -91,6 +96,8 @@ export function AuthProvider({ children }) {
         login,
         logout,
         refreshAccounts,
+        dataVersion,
+        notifyDataChanged,
         isAuthenticated: !!token,
         isOwner: user?.role === 'OWNER',
         isStaff: user?.role === 'STAFF',

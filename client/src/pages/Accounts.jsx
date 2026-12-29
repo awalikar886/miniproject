@@ -4,6 +4,7 @@ import { fetchAccounts, createAccount } from '../api/ledgerApi';
 import { fetchAccountBalance } from '../api/balanceApi';
 import TransferModal from '../components/TransferModal';
 import ProofModal from '../components/ProofModal';
+import { formatINRMinor } from '../utils/formatCurrency';
 import {
   Wallet,
   PlusCircle,
@@ -16,7 +17,7 @@ import {
 } from 'lucide-react';
 
 export default function Accounts() {
-  const { token, isOwner } = useAuth();
+  const { token, isOwner, dataVersion, refreshAccounts, notifyDataChanged } = useAuth();
 
   const [accounts, setAccounts] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -61,7 +62,7 @@ export default function Accounts() {
 
   useEffect(() => {
     loadAccountsWithBalances();
-  }, [token]);
+  }, [token, dataVersion]);
 
   const handleCreateAccount = async (e) => {
     e.preventDefault();
@@ -77,7 +78,8 @@ export default function Accounts() {
         setIsNewAccountOpen(false);
         setName('');
         setOpeningBalanceRupees('0.00');
-        loadAccountsWithBalances();
+        await refreshAccounts();
+        notifyDataChanged();
       } else {
         setFormError(res.error || 'Failed to create account.');
       }
@@ -147,11 +149,17 @@ export default function Accounts() {
                 </div>
 
                 <h3 className="font-bold text-sm text-slate-900 dark:text-white">{acc.name}</h3>
-                <div className="text-3xl font-black font-mono tracking-tight text-slate-900 dark:text-white mt-2">
-                  ₹{acc.balanceRupees}
+                <div
+                  className={`text-3xl font-black font-mono tracking-tight mt-2 ${
+                    acc.balanceMinor < 0
+                      ? 'text-rose-500'
+                      : 'text-slate-900 dark:text-white'
+                  }`}
+                >
+                  {formatINRMinor(acc.balanceMinor)}
                 </div>
                 <div className="text-xs text-slate-400 mt-1 font-mono">
-                  {acc.entryCount} transactions · {acc.balanceMinor} paise
+                  {acc.entryCount} {acc.entryCount === 1 ? 'transaction' : 'transactions'} · {acc.balanceMinor} paise
                 </div>
               </div>
 
@@ -261,7 +269,6 @@ export default function Accounts() {
       <TransferModal
         isOpen={isTransferOpen}
         onClose={() => setIsTransferOpen(false)}
-        onSuccess={() => loadAccountsWithBalances()}
       />
     </div>
   );

@@ -37,6 +37,18 @@ export async function connectDB() {
     }
     console.log(`[DB] Replica Set transaction support: ${isReplicaSet ? 'ENABLED (Transactions active)' : 'DISABLED (Standalone mode)'}`);
 
+    // Safe one-time migration: replace legacy reversesEntryId_1 index (which blocked multiple partial refunds)
+    try {
+      const txColl = mongoose.connection.db.collection('transactions');
+      const indexes = await txColl.indexes().catch(() => []);
+      if (indexes.some((idx) => idx.name === 'reversesEntryId_1')) {
+        await txColl.dropIndex('reversesEntryId_1');
+        console.log('[DB] Dropped legacy reversesEntryId_1 index (replaced by type=REVERSAL partial index).');
+      }
+    } catch (idxErr) {
+      console.warn('[DB] Index migration note:', idxErr.message);
+    }
+
     return mongoose.connection;
   } catch (err) {
     console.error('[DB] Connection error:', err.message);

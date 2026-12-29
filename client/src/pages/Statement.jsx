@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { fetchAccountStatement, getExportCsvUrl } from '../api/balanceApi';
+import { formatINRMinor } from '../utils/formatCurrency';
 import {
   FileCheck2,
   ShieldCheck,
@@ -14,7 +15,7 @@ import {
 } from 'lucide-react';
 
 export default function Statement() {
-  const { token, accounts } = useAuth();
+  const { token, accounts, dataVersion } = useAuth();
 
   const [accountId, setAccountId] = useState(accounts[0]?._id || '');
   const [from, setFrom] = useState(() => {
@@ -54,7 +55,7 @@ export default function Statement() {
 
   useEffect(() => {
     loadStatement();
-  }, [token, accountId, from, to]);
+  }, [token, accountId, from, to, dataVersion]);
 
   const handleExport = () => {
     const url = getExportCsvUrl(token, { accountId, from, to });
@@ -154,15 +155,15 @@ export default function Statement() {
             <div>
               <div className="flex items-center space-x-2">
                 <span className="font-extrabold text-sm text-slate-900 dark:text-white">
-                  Mathematical Invariant Verified
+                  {statement.proofValid ? 'Mathematical Invariant Verified' : 'Mathematical Invariant Mismatch'}
                 </span>
-                <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-emerald-500 text-white font-bold">
-                  PASS
+                <span className={`text-[10px] font-mono px-2 py-0.5 rounded-full text-white font-bold ${statement.proofValid ? 'bg-emerald-500' : 'bg-rose-500'}`}>
+                  {statement.proofValid ? 'PASS' : 'FAIL'}
                 </span>
               </div>
               <p className="text-xs text-slate-600 dark:text-slate-300 font-mono mt-0.5">
-                Opening (₹{statement.openingBalanceRupees}) + Inflow - Outflow = Closing (₹
-                {statement.closingBalanceRupees})
+                Opening ({formatINRMinor(statement.openingBalanceMinor)}) + Inflow - Outflow = Closing (
+                {formatINRMinor(statement.closingBalanceMinor)})
               </p>
             </div>
           </div>
@@ -172,8 +173,8 @@ export default function Statement() {
               <span className="text-[10px] font-bold uppercase text-slate-400 block font-mono">
                 Closing Derived Balance
               </span>
-              <span className="text-xl font-black font-mono text-emerald-600 dark:text-emerald-400">
-                ₹{statement.closingBalanceRupees}
+              <span className={`text-xl font-black font-mono ${statement.closingBalanceMinor < 0 ? 'text-rose-500' : 'text-emerald-600 dark:text-emerald-400'}`}>
+                {formatINRMinor(statement.closingBalanceMinor)}
               </span>
             </div>
           </div>
@@ -248,14 +249,14 @@ export default function Statement() {
                       )}
                     </td>
                     <td className="py-3 px-4 text-slate-400">{row.reference || '—'}</td>
-                    <td className="py-3 px-4 text-right text-emerald-600 dark:text-emerald-400 font-semibold">
-                      {row.direction === 'IN' ? `+₹${row.amountRupees}` : '—'}
+                    <td className="py-3 px-4 text-right text-emerald-600 dark:text-emerald-400 font-semibold whitespace-nowrap">
+                      {row.direction === 'IN' ? `+${formatINRMinor(row.amountMinor)}` : '—'}
                     </td>
-                    <td className="py-3 px-4 text-right text-rose-500 font-semibold">
-                      {row.direction === 'OUT' ? `-₹${row.amountRupees}` : '—'}
+                    <td className="py-3 px-4 text-right text-rose-500 font-semibold whitespace-nowrap">
+                      {row.direction === 'OUT' ? `-${formatINRMinor(row.amountMinor)}` : '—'}
                     </td>
-                    <td className="py-3 px-4 text-right font-black text-slate-900 dark:text-white">
-                      ₹{row.runningBalanceRupees}
+                    <td className={`py-3 px-4 text-right font-black whitespace-nowrap ${row.runningBalanceMinor < 0 ? 'text-rose-500' : 'text-slate-900 dark:text-white'}`}>
+                      {formatINRMinor(row.runningBalanceMinor)}
                     </td>
                   </tr>
                 ))
