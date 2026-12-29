@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useAuth } from '../context/AuthContext';
-import { postTransaction } from '../api/ledgerApi';
+import { postTransaction, fetchTransactions } from '../api/ledgerApi';
+import { formatINRMinor } from '../utils/formatCurrency';
 import {
   X,
   AlertTriangle,
@@ -32,6 +33,17 @@ export default function QuickEntryModal({ isOpen, onClose, onSuccess }) {
   const [hardError, setHardError] = useState(null);
   const [softWarnings, setSoftWarnings] = useState([]);
   const [confirmedSoftRules, setConfirmedSoftRules] = useState([]);
+  const [recentSales, setRecentSales] = useState([]);
+
+  useEffect(() => {
+    if (isOpen && type === 'REFUND' && token) {
+      fetchTransactions(token, { type: 'SALE', limit: 30 })
+        .then((res) => {
+          if (res.success) setRecentSales(res.transactions || []);
+        })
+        .catch(() => setRecentSales([]));
+    }
+  }, [isOpen, type, token]);
 
   const handleClose = () => {
     setHardError(null);
@@ -318,20 +330,43 @@ export default function QuickEntryModal({ isOpen, onClose, onSuccess }) {
 
           {/* Refund Specific: Reversal Reference ID (R-08, R-09) */}
           {type === 'REFUND' && (
-            <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/20 space-y-1.5">
+            <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/20 space-y-2">
               <label className="block text-[11px] font-bold uppercase text-amber-700 dark:text-amber-400">
-                Original Sale Transaction ID <span className="text-rose-500">*</span>
+                Original Sale (Receipt # or Sale ID) <span className="text-rose-500">*</span>
               </label>
+              {recentSales.length > 0 && (
+                <select
+                  value={recentSales.some((s) => s._id === reversesEntryId) ? reversesEntryId : ''}
+                  onChange={(e) => {
+                    const id = e.target.value;
+                    setReversesEntryId(id);
+                    const picked = recentSales.find((s) => s._id === id);
+                    if (picked) {
+                      if (!description) setDescription(`Refund: ${picked.description}`.slice(0, 200));
+                      if (!partyName && picked.partyName) setPartyName(picked.partyName);
+                    }
+                  }}
+                  className="w-full px-3 py-1.5 rounded-lg bg-white dark:bg-darkCard border border-amber-300 dark:border-amber-700 text-xs text-slate-900 dark:text-white focus:outline-none"
+                >
+                  <option value="">-- Pick a recent sale --</option>
+                  {recentSales.map((s) => (
+                    <option key={s._id} value={s._id}>
+                      {(s.reference || s._id.slice(-8))} · {formatINRMinor(s.amountMinor)} · {s.description}
+                      {s.partyName ? ` (${s.partyName})` : ''}
+                    </option>
+                  ))}
+                </select>
+              )}
               <input
                 type="text"
                 required
-                placeholder="Paste original SALE _id (e.g. 67347a8...)"
+                placeholder="Or enter Receipt # (e.g. RCP-20261229-0003) / Sale ID"
                 value={reversesEntryId}
                 onChange={(e) => setReversesEntryId(e.target.value)}
                 className="w-full px-3 py-1.5 rounded-lg bg-white dark:bg-darkCard border border-amber-300 dark:border-amber-700 text-xs font-mono text-slate-900 dark:text-white focus:outline-none"
               />
               <p className="text-[10px] text-amber-600 dark:text-amber-400">
-                Rule R-08 & R-09: A refund must link to an existing sale and cannot exceed its remaining amount.
+                Rule R-08 &amp; R-09: Accepts full/partial Receipt # (e.g. <code>20261229-0003</code>), short ID, or full Sale ID.
               </p>
             </div>
           )}
@@ -399,7 +434,7 @@ export default function QuickEntryModal({ isOpen, onClose, onSuccess }) {
               <input
                 type="text"
                 maxLength={50}
-                placeholder="Auto-generated if blank"
+                placeholder="Auto on save"
                 value={reference}
                 onChange={(e) => setReference(e.target.value)}
                 className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white text-xs font-mono focus:outline-none focus:ring-2 focus:ring-brand-500"

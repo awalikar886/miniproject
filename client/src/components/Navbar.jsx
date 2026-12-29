@@ -33,8 +33,11 @@ export default function Navbar({ onOpenQuickEntry }) {
               <CheckCircle2 className="w-3 h-3" /> Audit Sealed
             </span>
           </div>
-          <p className="text-[11px] text-slate-500 dark:text-slate-400 hidden sm:block">
-            KLE Tech · Department of BCA · Autonomous Ledger System
+          <p
+            className="text-[11px] text-slate-500 dark:text-slate-400 hidden sm:block"
+            title="Multi-tenant, append-only ledger with integer paise precision, derived balances, mathematical proof statements, cash reconciliation, staff payroll, auto-generated receipts, and PDF reports."
+          >
+            The Ledger and Money System · Immutable, Auditable Bookkeeping for Local Businesses
           </p>
         </div>
       </div>

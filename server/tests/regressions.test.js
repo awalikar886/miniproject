@@ -254,5 +254,20 @@ describe('Regression & Security Abnormality Fixes', () => {
       });
     expect(r3.status).toBe(201);
     expect(r3.body.transaction.reference).toBe('CUSTOM-99');
+
+    // REFUND referencing partial receipt suffix (e.g. "YYYYMMDD-0001") resolves cleanly!
+    const refByReceipt = await request(app)
+      .post('/api/ledger/transactions')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        accountId: accId,
+        type: 'REFUND',
+        reversesEntryId: `${compact}-0001`,
+        amountRupees: '100.00',
+        occurredOn: today,
+        description: 'Partial refund via receipt #',
+      });
+    expect(refByReceipt.status).toBe(201);
+    expect(refByReceipt.body.transaction.reversesEntryId).toBe(r1.body.transactionId);
   });
 });

@@ -226,27 +226,50 @@ export async function validateTransactionInput(ctx, input) {
     }
   }
 
-  // R-08 & R-09: Refund validation
+  // R-08 & R-09: Refund validation (accept full _id, full/partial receipt reference, or short _id suffix)
+  let resolvedReversesEntryId = reversesEntryId;
   if (type === 'REFUND') {
-    if (!reversesEntryId || !mongoose.Types.ObjectId.isValid(reversesEntryId)) {
+    const rawRef = typeof reversesEntryId === 'string' ? reversesEntryId.trim() : reversesEntryId ? String(reversesEntryId).trim() : '';
+    if (!rawRef) {
       hardErrors.push({
         rule: 'R-08',
         field: 'reversesEntryId',
-        message: 'A refund must refer to an existing sale.',
+        message: 'A refund must refer to an existing sale (select a sale or enter its Receipt # / ID).',
       });
     } else {
-      const originalSale = await Transaction.findOne({
-        _id: reversesEntryId,
-        businessId: ctx.businessId,
-      });
+      let originalSale = null;
+      if (mongoose.Types.ObjectId.isValid(rawRef)) {
+        originalSale = await Transaction.findOne({
+          _id: rawRef,
+          businessId: ctx.businessId,
+        });
+      }
+      if (!originalSale) {
+        const escapedRef = rawRef.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        originalSale = await Transaction.findOne({
+          businessId: ctx.businessId,
+          type: 'SALE',
+          reference: { $regex: `^(RCP-)?${escapedRef}$`, $options: 'i' },
+        }).sort({ createdAt: -1 });
+      }
+      if (!originalSale && /^[0-9a-fA-F]{6,23}$/.test(rawRef)) {
+        const recentSales = await Transaction.find({
+          businessId: ctx.businessId,
+          type: 'SALE',
+        })
+          .sort({ createdAt: -1 })
+          .limit(200);
+        originalSale = recentSales.find((s) => s._id.toString().toLowerCase().endsWith(rawRef.toLowerCase())) || null;
+      }
 
       if (!originalSale || originalSale.type !== 'SALE') {
         hardErrors.push({
           rule: 'R-08',
           field: 'reversesEntryId',
-          message: 'A refund must refer to an existing sale of your business.',
+          message: 'A refund must refer to an existing sale of your business (check the Receipt # or Sale ID).',
         });
       } else {
+        resolvedReversesEntryId = originalSale._id;
         // Calculate prior non-reversed refunds for this sale
         const priorRefundDocs = await Transaction.find({
           businessId: originalSale.businessId,
@@ -458,7 +481,7 @@ export async function validateTransactionInput(ctx, input) {
       partyName: (partyName || '').trim(),
       partyPhone: (partyPhone || '').trim(),
       settlement,
-      ...(reversesEntryId ? { reversesEntryId } : {}),
+      ...(resolvedReversesEntryId ? { reversesEntryId: resolvedReversesEntryId } : {}),
       ...(adjustedEntryId ? { adjustedEntryId } : {}),
       ...(idempotencyKey ? { idempotencyKey } : {}),
       ...(staffId ? { staffId } : {}),

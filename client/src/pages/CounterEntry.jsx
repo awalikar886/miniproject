@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useAuth } from '../context/AuthContext';
-import { postTransaction } from '../api/ledgerApi';
+import { postTransaction, fetchTransactions } from '../api/ledgerApi';
+import { formatINRMinor } from '../utils/formatCurrency';
 import {
   Calculator,
   CheckCircle2,
@@ -33,6 +34,17 @@ export default function CounterEntry() {
   const [lastReceipt, setLastReceipt] = useState(null);
   const [errorMsg, setErrorMsg] = useState(null);
   const [softWarning, setSoftWarning] = useState(null);
+  const [recentSales, setRecentSales] = useState([]);
+
+  useEffect(() => {
+    if (type === 'REFUND' && token) {
+      fetchTransactions(token, { type: 'SALE', limit: 30 })
+        .then((res) => {
+          if (res.success) setRecentSales(res.transactions || []);
+        })
+        .catch(() => setRecentSales([]));
+    }
+  }, [type, token]);
 
   const quickAdds = [50, 100, 200, 500, 1000, 2000];
 
@@ -339,14 +351,37 @@ export default function CounterEntry() {
 
             {/* Refund Original ID if refund selected */}
             {type === 'REFUND' && (
-              <div className="p-3 rounded-xl bg-purple-500/10 border border-purple-500/20 space-y-1">
+              <div className="p-3 rounded-xl bg-purple-500/10 border border-purple-500/20 space-y-2">
                 <label className="text-[11px] font-bold uppercase text-purple-700 dark:text-purple-400 block">
-                  Original Sale Transaction ID
+                  Original Sale (Receipt # or Sale ID) <span className="text-rose-500">*</span>
                 </label>
+                {recentSales.length > 0 && (
+                  <select
+                    value={recentSales.some((s) => s._id === reversesEntryId) ? reversesEntryId : ''}
+                    onChange={(e) => {
+                      const id = e.target.value;
+                      setReversesEntryId(id);
+                      const picked = recentSales.find((s) => s._id === id);
+                      if (picked) {
+                        if (!description) setDescription(`Refund: ${picked.description}`.slice(0, 200));
+                        if (!partyName && picked.partyName) setPartyName(picked.partyName);
+                      }
+                    }}
+                    className="w-full px-3 py-1.5 rounded-lg bg-white dark:bg-darkCard border border-purple-300 dark:border-purple-700 text-xs text-slate-900 dark:text-white focus:outline-none"
+                  >
+                    <option value="">-- Pick a recent sale --</option>
+                    {recentSales.map((s) => (
+                      <option key={s._id} value={s._id}>
+                        {(s.reference || s._id.slice(-8))} · {formatINRMinor(s.amountMinor)} · {s.description}
+                        {s.partyName ? ` (${s.partyName})` : ''}
+                      </option>
+                    ))}
+                  </select>
+                )}
                 <input
                   type="text"
                   required
-                  placeholder="Paste original SALE _id"
+                  placeholder="Or enter Receipt # (e.g. RCP-20261229-0003) / Sale ID"
                   value={reversesEntryId}
                   onChange={(e) => setReversesEntryId(e.target.value)}
                   className="w-full px-3 py-1.5 rounded-lg bg-white dark:bg-darkCard border border-purple-300 dark:border-purple-700 text-xs font-mono text-slate-900 dark:text-white focus:outline-none"
