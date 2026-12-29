@@ -53,33 +53,16 @@ export default function Login() {
 
           <form onSubmit={handleSubmit} className="space-y-4">
             <div>
-              <label className="text-[11px] font-bold uppercase text-slate-400 block mb-1">
-                Store Name <span className="text-[10px] normal-case font-normal text-slate-400">(optional)</span>
-              </label>
-              <div className="relative">
-                <Store className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
-                <input
-                  type="text"
-                  maxLength={120}
-                  placeholder="Leave blank to use your registered store name"
-                  value={storeName}
-                  onChange={(e) => setStoreName(e.target.value)}
-                  className="w-full pl-9 pr-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-brand-500"
-                />
-              </div>
-              <p className="text-[10px] text-slate-400 mt-1">
-                Owners can enter a new name here to update their dashboard title on sign-in.
-              </p>
-            </div>
-
-            <div>
-              <label className="text-[11px] font-bold uppercase text-slate-400 block mb-1">
+              <label htmlFor="login-email" className="text-[11px] font-bold uppercase text-slate-400 block mb-1">
                 Email Address
               </label>
               <div className="relative">
                 <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
                 <input
+                  id="login-email"
+                  name="email"
                   type="email"
+                  autoComplete="username"
                   required
                   placeholder="name@store.com"
                   value={email}
@@ -90,13 +73,16 @@ export default function Login() {
             </div>
 
             <div>
-              <label className="text-[11px] font-bold uppercase text-slate-400 block mb-1">
+              <label htmlFor="login-password" className="text-[11px] font-bold uppercase text-slate-400 block mb-1">
                 Password
               </label>
               <div className="relative">
                 <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
                 <input
+                  id="login-password"
+                  name="password"
                   type="password"
+                  autoComplete="current-password"
                   required
                   placeholder="••••••••"
                   value={password}
@@ -104,6 +90,30 @@ export default function Login() {
                   className="w-full pl-9 pr-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-brand-500"
                 />
               </div>
+            </div>
+
+            <div>
+              <label htmlFor="login-store-name" className="text-[11px] font-bold uppercase text-slate-400 block mb-1">
+                Store Name <span className="text-[10px] normal-case font-normal text-slate-400">(optional)</span>
+              </label>
+              <div className="relative">
+                <Store className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
+                <input
+                  id="login-store-name"
+                  name="storeName"
+                  type="text"
+                  autoComplete="off"
+                  data-lpignore="true"
+                  maxLength={120}
+                  placeholder="Leave blank to use your registered store name"
+                  value={storeName}
+                  onChange={(e) => setStoreName(e.target.value)}
+                  className="w-full pl-9 pr-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-brand-500"
+                />
+              </div>
+              <p className="text-[10px] text-slate-400 mt-1">
+                Owners can enter a new name here to update their dashboard title on sign-in.
+              </p>
             </div>
 
             <button

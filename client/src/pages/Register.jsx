@@ -73,16 +73,20 @@ export default function Register() {
             </div>
           )}
 
-          <form onSubmit={handleSubmit} className="space-y-4">
+          <form onSubmit={handleSubmit} autoComplete="off" className="space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label className="text-[11px] font-bold uppercase text-slate-400 block mb-1">
+                <label htmlFor="reg-name" className="text-[11px] font-bold uppercase text-slate-400 block mb-1">
                   Owner Full Name <span className="text-rose-500">*</span>
                 </label>
                 <div className="relative">
                   <User className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
                   <input
+                    id="reg-name"
+                    name="ownerFullName"
                     type="text"
+                    autoComplete="off"
+                    data-lpignore="true"
                     required
                     placeholder="e.g. Akash Walikar"
                     value={name}
@@ -93,13 +97,17 @@ export default function Register() {
               </div>
 
               <div>
-                <label className="text-[11px] font-bold uppercase text-slate-400 block mb-1">
+                <label htmlFor="reg-email" className="text-[11px] font-bold uppercase text-slate-400 block mb-1">
                   Email Address <span className="text-rose-500">*</span>
                 </label>
                 <div className="relative">
                   <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
                   <input
+                    id="reg-email"
+                    name="registerEmail"
                     type="email"
+                    autoComplete="off"
+                    data-lpignore="true"
                     required
                     placeholder="owner@yourstore.com"
                     value={email}
@@ -111,13 +119,16 @@ export default function Register() {
             </div>
 
             <div>
-              <label className="text-[11px] font-bold uppercase text-slate-400 block mb-1">
+              <label htmlFor="reg-password" className="text-[11px] font-bold uppercase text-slate-400 block mb-1">
                 Password <span className="text-rose-500">* (min 8 characters)</span>
               </label>
               <div className="relative">
                 <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
                 <input
+                  id="reg-password"
+                  name="registerPassword"
                   type="password"
+                  autoComplete="new-password"
                   required
                   minLength={8}
                   placeholder="••••••••"
@@ -135,13 +146,17 @@ export default function Register() {
 
               <div className="space-y-3">
                 <div>
-                  <label className="text-[11px] font-bold uppercase text-slate-400 block mb-1">
+                  <label htmlFor="reg-store-name" className="text-[11px] font-bold uppercase text-slate-400 block mb-1">
                     Store / Shop Name <span className="text-rose-500">*</span>
                   </label>
                   <div className="relative">
                     <Building2 className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
                     <input
+                      id="reg-store-name"
+                      name="businessName"
                       type="text"
+                      autoComplete="off"
+                      data-lpignore="true"
                       required
                       placeholder="e.g. Walikar Kirana & Provisions"
                       value={businessName}
@@ -153,51 +168,62 @@ export default function Register() {
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="text-[11px] font-bold uppercase text-slate-400 block mb-1">
+                    <label htmlFor="reg-category" className="text-[11px] font-bold uppercase text-slate-400 block mb-1">
                       Business Category
                     </label>
                     <select
+                      id="reg-category"
+                      name="businessCategory"
                       value={businessCategory}
                       onChange={(e) => setBusinessCategory(e.target.value)}
-                      className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs font-semibold focus:outline-none"
+                      className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs font-semibold text-slate-900 dark:text-white focus:outline-none"
                     >
                       <option value="Grocery & Provision Store">Grocery & Provision Store</option>
                       <option value="Consumer Electronics & Gadgets">Electronics & Gadgets</option>
                       <option value="Apparel & Clothing Boutique">Clothing & Boutique</option>
                       <option value="Bakery & Cafe">Bakery & Cafe</option>
                       <option value="Hardware & Electricals">Hardware & Electricals</option>
+                      <option value="General Retail & Services">Other / General Retail</option>
                     </select>
                   </div>
 
                   <div>
-                    <label className="text-[11px] font-bold uppercase text-slate-400 block mb-1">
+                    <label htmlFor="reg-phone" className="text-[11px] font-bold uppercase text-slate-400 block mb-1">
                       Store Phone
                     </label>
                     <div className="relative">
                       <Phone className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
                       <input
+                        id="reg-phone"
+                        name="storePhone"
                         type="tel"
+                        autoComplete="off"
+                        data-lpignore="true"
                         placeholder="+91 98765 43210"
                         value={phone}
                         onChange={(e) => setPhone(e.target.value)}
-                        className="w-full pl-9 pr-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs focus:outline-none"
+                        className="w-full pl-9 pr-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-white focus:outline-none"
                       />
                     </div>
                   </div>
                 </div>
 
                 <div>
-                  <label className="text-[11px] font-bold uppercase text-slate-400 block mb-1">
+                  <label htmlFor="reg-address" className="text-[11px] font-bold uppercase text-slate-400 block mb-1">
                     Store Address / Location
                   </label>
                   <div className="relative">
                     <MapPin className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
                     <input
+                      id="reg-address"
+                      name="storeAddress"
                       type="text"
+                      autoComplete="off"
+                      data-lpignore="true"
                       placeholder="e.g. Near KLE Technological University, Vidyanagar, Hubballi"
                       value={address}
                       onChange={(e) => setAddress(e.target.value)}
-                      className="w-full pl-9 pr-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs focus:outline-none"
+                      className="w-full pl-9 pr-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-white focus:outline-none"
                     />
                   </div>
                 </div>

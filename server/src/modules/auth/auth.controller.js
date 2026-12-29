@@ -287,7 +287,8 @@ export async function login(req, res) {
     if (user.businessId) {
       business = await Business.findById(user.businessId);
       const trimmedStoreName = typeof storeName === 'string' ? storeName.trim().slice(0, 120) : '';
-      if (business && trimmedStoreName && user.role === 'OWNER') {
+      const looksLikeEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedStoreName);
+      if (business && trimmedStoreName && !looksLikeEmail && user.role === 'OWNER') {
         business.name = trimmedStoreName;
         await business.save();
       }
