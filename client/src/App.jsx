@@ -22,7 +22,7 @@ import Login from './pages/Login';
 import Register from './pages/Register';
 
 function ProtectedLayout() {
-  const { isAuthenticated, loading, notifyDataChanged } = useAuth();
+  const { isAuthenticated, isAdmin, loading, notifyDataChanged } = useAuth();
   const [isQuickEntryOpen, setIsQuickEntryOpen] = useState(false);
   const [toast, setToast] = useState(null);
 
@@ -52,17 +52,26 @@ function ProtectedLayout() {
 
         <main className="flex-1 overflow-y-auto p-4 lg:p-8">
           <Routes>
-            <Route path="/" element={<Dashboard onOpenQuickEntry={() => setIsQuickEntryOpen(true)} />} />
-            <Route path="/counter" element={<CounterEntry />} />
-            <Route path="/ledger" element={<Ledger />} />
-            <Route path="/accounts" element={<Accounts />} />
-            <Route path="/statement" element={<Statement />} />
-            <Route path="/reconciliation" element={<Reconciliation />} />
-            <Route path="/reports" element={<Reports />} />
+            <Route
+              path="/"
+              element={
+                isAdmin ? (
+                  <Navigate to="/admin" replace />
+                ) : (
+                  <Dashboard onOpenQuickEntry={() => setIsQuickEntryOpen(true)} />
+                )
+              }
+            />
+            <Route path="/counter" element={isAdmin ? <Navigate to="/admin" replace /> : <CounterEntry />} />
+            <Route path="/ledger" element={isAdmin ? <Navigate to="/admin" replace /> : <Ledger />} />
+            <Route path="/accounts" element={isAdmin ? <Navigate to="/admin" replace /> : <Accounts />} />
+            <Route path="/statement" element={isAdmin ? <Navigate to="/admin" replace /> : <Statement />} />
+            <Route path="/reconciliation" element={isAdmin ? <Navigate to="/admin" replace /> : <Reconciliation />} />
+            <Route path="/reports" element={isAdmin ? <Navigate to="/admin" replace /> : <Reports />} />
             <Route path="/audit" element={<AuditTrail />} />
-            <Route path="/staff" element={<StaffManagement />} />
+            <Route path="/staff" element={isAdmin ? <Navigate to="/admin" replace /> : <StaffManagement />} />
             <Route path="/admin" element={<AdminPortal />} />
-            <Route path="*" element={<Navigate to="/" replace />} />
+            <Route path="*" element={<Navigate to={isAdmin ? '/admin' : '/'} replace />} />
           </Routes>
         </main>
       </div>

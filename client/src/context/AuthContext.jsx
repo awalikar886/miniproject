@@ -54,8 +54,12 @@ export function AuthProvider({ children }) {
       setAccounts(res.accounts || []);
       localStorage.setItem('token', res.token);
       localStorage.setItem('user', JSON.stringify(res.user));
-      if (res.business) localStorage.setItem('business', JSON.stringify(res.business));
-      return { success: true };
+      if (res.business) {
+        localStorage.setItem('business', JSON.stringify(res.business));
+      } else {
+        localStorage.removeItem('business');
+      }
+      return { success: true, user: res.user };
     }
     return { success: false, error: res.error || 'Login failed' };
   };

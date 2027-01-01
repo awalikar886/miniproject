@@ -20,7 +20,7 @@ export default function Login() {
     const res = await login(email, password, storeName.trim());
     setLoading(false);
     if (res.success) {
-      navigate('/');
+      navigate(res.user?.role === 'ADMIN' ? '/admin' : '/');
     } else {
       setError(res.error || 'Invalid email or password.');
     }

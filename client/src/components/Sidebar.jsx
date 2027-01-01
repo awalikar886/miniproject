@@ -19,7 +19,7 @@ export default function Sidebar() {
   const { user, isOwner, isAdmin } = useAuth();
 
   const navItems = [
-    { name: 'Dashboard', to: '/', icon: LayoutDashboard },
+    { name: 'Dashboard', to: '/', icon: LayoutDashboard, hideForAdmin: true },
     { name: 'Counter Register', to: '/counter', icon: Calculator, hideForAdmin: true },
     { name: 'Ledger Book', to: '/ledger', icon: ReceiptText, hideForAdmin: true },
     { name: 'Accounts & Wallets', to: '/accounts', icon: Wallet, hideForAdmin: true },
