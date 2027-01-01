@@ -165,3 +165,129 @@ export function exportFinancialReportPdf({ business, summary, transactions = [],
   const safeStore = storeName.replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_|_$/g, '') || 'Lekha';
   doc.save(`${safeStore}_Report_${from}_to_${to}.pdf`);
 }
+
+export function exportStatementPdf({ business, statement, from, to }) {
+  if (!statement) return;
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const margin = 14;
+  const storeName = business?.name || 'Lekha Store Workspace';
+  const accountName = statement.accountName || 'Account';
+  const accountKind = statement.accountKind || '';
+  const rows = statement.rows || [];
+
+  // Header Banner
+  doc.setFillColor(15, 23, 42);
+  doc.rect(0, 0, pageWidth, 28, 'F');
+
+  doc.setTextColor(255, 255, 255);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(15);
+  doc.text(storeName, margin, 12);
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9);
+  doc.setTextColor(203, 213, 225);
+  doc.text('Lekha: The Ledger and Money System  |  Mathematical Statement & Proof', margin, 19);
+
+  doc.setFontSize(8);
+  doc.text(`Period: ${from} to ${to}`, pageWidth - margin, 12, { align: 'right' });
+  doc.text(`Generated: ${new Date().toLocaleString('en-IN')}`, pageWidth - margin, 19, { align: 'right' });
+
+  // Account & Proof Summary Bar (3 cards)
+  const totalInMinor = rows.reduce((sum, r) => sum + (r.direction === 'IN' ? r.amountMinor : 0), 0);
+  const totalOutMinor = rows.reduce((sum, r) => sum + (r.direction === 'OUT' ? r.amountMinor : 0), 0);
+  const proofLabel = statement.proofValid ? 'VERIFIED (PASS)' : 'MISMATCH (FAIL)';
+  const proofColor = statement.proofValid ? [5, 150, 105] : [225, 29, 72];
+
+  const kpis = [
+    { label: 'OPENING BALANCE', value: formatRsMinor(statement.openingBalanceMinor || 0), color: [30, 41, 59] },
+    { label: 'PERIOD IN / OUT', value: `+${formatRsMinor(totalInMinor)} / -${formatRsMinor(totalOutMinor)}`, color: [79, 70, 229] },
+    { label: 'CLOSING BALANCE', value: formatRsMinor(statement.closingBalanceMinor || 0), color: (statement.closingBalanceMinor || 0) < 0 ? [225, 29, 72] : [5, 150, 105] },
+    { label: 'MATHEMATICAL PROOF', value: proofLabel, color: proofColor },
+  ];
+
+  const cardGap = 3.5;
+  const cardWidth = (pageWidth - margin * 2 - cardGap * 3) / 4;
+  const cardY = 34;
+
+  kpis.forEach((k, idx) => {
+    const x = margin + idx * (cardWidth + cardGap);
+    doc.setFillColor(248, 250, 252);
+    doc.setDrawColor(203, 213, 225);
+    doc.roundedRect(x, cardY, cardWidth, 18, 2, 2, 'FD');
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(6.2);
+    doc.setTextColor(100, 116, 139);
+    doc.text(k.label, x + 2.5, cardY + 6);
+
+    doc.setFontSize(idx === 1 ? 6.8 : 8.8);
+    doc.setTextColor(...k.color);
+    doc.text(k.value, x + 2.5, cardY + 13);
+  });
+
+  // Account subtitle
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(10.5);
+  doc.setTextColor(15, 23, 42);
+  doc.text(`Account: ${accountName}${accountKind ? ` (${accountKind})` : ''}`, margin, 61);
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.8);
+  doc.setTextColor(71, 85, 105);
+  doc.text(
+    `Proof Equation: Opening (${formatRsMinor(statement.openingBalanceMinor || 0)}) + Inflow - Outflow = Closing (${formatRsMinor(statement.closingBalanceMinor || 0)})`,
+    margin,
+    66
+  );
+
+  // Statement Rows Table
+  const txRows = rows.map((r) => [
+    r.occurredOn ? new Date(r.occurredOn).toISOString().split('T')[0] : '-',
+    r.type,
+    r.partyName ? `${r.description}\nParty: ${r.partyName}` : r.description || '-',
+    r.reference || '-',
+    r.direction === 'IN' ? `+${formatRsMinor(r.amountMinor)}` : '-',
+    r.direction === 'OUT' ? `-${formatRsMinor(r.amountMinor)}` : '-',
+    formatRsMinor(r.runningBalanceMinor || 0),
+  ]);
+
+  autoTable(doc, {
+    startY: 70,
+    margin: { left: margin, right: margin },
+    head: [['Date', 'Type', 'Party & Description', 'Reference', 'Inflow (IN)', 'Outflow (OUT)', 'Running Bal']],
+    body: txRows.length ? txRows : [['-', '-', 'No transactions occurred in this reporting window.', '-', '-', '-', '-']],
+    styles: { fontSize: 7, cellPadding: 2.2, overflow: 'linebreak' },
+    headStyles: { fillColor: [79, 70, 229], textColor: 255, fontStyle: 'bold' },
+    columnStyles: {
+      0: { cellWidth: 19 },
+      1: { cellWidth: 18 },
+      2: { cellWidth: 49 },
+      3: { cellWidth: 26 },
+      4: { cellWidth: 23, halign: 'right', textColor: [5, 150, 105] },
+      5: { cellWidth: 23, halign: 'right', textColor: [225, 29, 72] },
+      6: { cellWidth: 24, halign: 'right', fontStyle: 'bold' },
+    },
+    alternateRowStyles: { fillColor: [248, 250, 252] },
+  });
+
+  // Footer with Page Numbers
+  const totalPages = doc.internal.getNumberOfPages();
+  for (let i = 1; i <= totalPages; i++) {
+    doc.setPage(i);
+    doc.setFontSize(7.5);
+    doc.setFont('helvetica', 'normal');
+    doc.setTextColor(100, 116, 139);
+    doc.text(
+      `Lekha: The Ledger and Money System  |  Running Balance Derived via $setWindowFields  |  Exact Integer Paise`,
+      margin,
+      290
+    );
+    doc.text(`Page ${i} of ${totalPages}`, pageWidth - margin, 290, { align: 'right' });
+  }
+
+  const safeStore = storeName.replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_|_$/g, '') || 'Lekha';
+  const safeAcc = accountName.replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_|_$/g, '') || 'Account';
+  doc.save(`${safeStore}_${safeAcc}_Statement_${from}_to_${to}.pdf`);
+}

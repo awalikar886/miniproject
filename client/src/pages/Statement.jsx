@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../context/AuthContext';
-import { fetchAccountStatement, getExportCsvUrl } from '../api/balanceApi';
+import { fetchAccountStatement } from '../api/balanceApi';
 import { formatINRMinor } from '../utils/formatCurrency';
+import { exportStatementPdf } from '../utils/exportPdfReport';
 import {
   FileCheck2,
   ShieldCheck,
@@ -15,7 +16,7 @@ import {
 } from 'lucide-react';
 
 export default function Statement() {
-  const { token, accounts, dataVersion } = useAuth();
+  const { token, business, accounts, dataVersion } = useAuth();
 
   const [accountId, setAccountId] = useState(accounts[0]?._id || '');
   const [from, setFrom] = useState(() => {
@@ -58,8 +59,8 @@ export default function Statement() {
   }, [token, accountId, from, to, dataVersion]);
 
   const handleExport = () => {
-    const url = getExportCsvUrl(token, { accountId, from, to });
-    window.open(url, '_blank');
+    if (!statement) return;
+    exportStatementPdf({ business, statement, from, to });
   };
 
   return (
@@ -77,10 +78,11 @@ export default function Statement() {
         </div>
         <button
           onClick={handleExport}
-          className="flex items-center space-x-1.5 px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 text-xs font-bold transition-all border border-slate-200 dark:border-slate-700"
+          disabled={!statement || loading}
+          className="flex items-center space-x-1.5 px-3.5 py-2 rounded-xl bg-brand-600 hover:bg-brand-500 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-bold transition-all shadow-sm"
         >
           <Download className="w-4 h-4" />
-          <span>Export Statement CSV</span>
+          <span>Export Statement PDF</span>
         </button>
       </div>
 
