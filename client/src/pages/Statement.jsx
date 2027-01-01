@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../context/AuthContext';
-import { fetchAccountStatement } from '../api/balanceApi';
+import { fetchAccountStatement, fetchBusinessSummary } from '../api/balanceApi';
+import { fetchTransactions } from '../api/ledgerApi';
 import { formatINRMinor } from '../utils/formatCurrency';
 import { exportStatementPdf } from '../utils/exportPdfReport';
 import {
@@ -28,6 +29,7 @@ export default function Statement() {
 
   const [statement, setStatement] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [exporting, setExporting] = useState(false);
   const [error, setError] = useState(null);
 
   const loadStatement = async () => {
@@ -58,9 +60,35 @@ export default function Statement() {
     loadStatement();
   }, [token, accountId, from, to, dataVersion]);
 
-  const handleExport = () => {
-    if (!statement) return;
-    exportStatementPdf({ business, statement, from, to });
+  const handleExport = async () => {
+    if (!token || exporting) return;
+    setExporting(true);
+    setError(null);
+    try {
+      const allTxns = [];
+      let page = 1;
+      let totalPages = 1;
+      while (page <= totalPages) {
+        const res = await fetchTransactions(token, { page, limit: 100 });
+        if (!res.success) {
+          throw new Error(res.error || 'Failed to load all transactions for PDF export.');
+        }
+        allTxns.push(...(res.transactions || []));
+        totalPages = res.pagination?.totalPages || 1;
+        page += 1;
+      }
+
+      const summaryRes = await fetchBusinessSummary(token);
+      exportStatementPdf({
+        business,
+        summary: summaryRes?.success ? summaryRes : null,
+        transactions: allTxns,
+      });
+    } catch (err) {
+      setError(err.message || 'Failed to generate PDF statement.');
+    } finally {
+      setExporting(false);
+    }
   };
 
   return (
@@ -78,11 +106,12 @@ export default function Statement() {
         </div>
         <button
           onClick={handleExport}
-          disabled={!statement || loading}
+          disabled={exporting}
+          title="Exports ALL transactions across all accounts & dates, grouped into separate sections by type"
           className="flex items-center space-x-1.5 px-3.5 py-2 rounded-xl bg-brand-600 hover:bg-brand-500 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-bold transition-all shadow-sm"
         >
           <Download className="w-4 h-4" />
-          <span>Export Statement PDF</span>
+          <span>{exporting ? 'Generating PDF...' : 'Export Statement PDF'}</span>
         </button>
       </div>
 
