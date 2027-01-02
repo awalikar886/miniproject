@@ -16,12 +16,13 @@ export const HARD_RULES = [
   'R-10',
   'R-11',
   'R-12',
+  'R-17',
 ];
 
-export const SOFT_RULES = ['R-13', 'R-14', 'R-15', 'R-16', 'R-17'];
+export const SOFT_RULES = ['R-13', 'R-14', 'R-15', 'R-16'];
 
 /**
- * Validates a transaction entry against rules R-01 to R-16.
+ * Validates a transaction entry against rules R-01 to R-17.
  *
  * @param {Object} ctx - { userId, businessId, role }
  * @param {Object} input - { accountId, categoryId, type, direction, amountMinor, amountRupees, occurredOn, description, reference, settlement, confirmedSoftRules }
@@ -308,6 +309,68 @@ export async function validateTransactionInput(ctx, input) {
     }
   }
 
+  // R-17 (HARD RULE): Block any SETTLED OUT entry that would push an account balance below ₹0.00
+  if (
+    settlement === 'SETTLED' &&
+    direction === 'OUT' &&
+    type !== 'REVERSAL' &&
+    accountDoc &&
+    amountMinor !== undefined &&
+    !isNaN(amountMinor) &&
+    amountMinor > 0
+  ) {
+    const balAgg = await Transaction.aggregate([
+      {
+        $match: {
+          businessId: new mongoose.Types.ObjectId(ctx.businessId),
+          accountId: accountDoc._id,
+          settlement: 'SETTLED',
+        },
+      },
+      {
+        $group: {
+          _id: null,
+          totalInMinor: {
+            $sum: { $cond: [{ $eq: ['$direction', 'IN'] }, '$amountMinor', 0] },
+          },
+          totalOutMinor: {
+            $sum: { $cond: [{ $eq: ['$direction', 'OUT'] }, '$amountMinor', 0] },
+          },
+        },
+      },
+    ]);
+
+    const currentBalanceMinor =
+      balAgg.length > 0 ? balAgg[0].totalInMinor - balAgg[0].totalOutMinor : 0;
+    const projectedMinor = currentBalanceMinor - amountMinor;
+
+    if (projectedMinor < 0) {
+      const curStr = new Intl.NumberFormat('en-IN', {
+        style: 'currency',
+        currency: 'INR',
+        minimumFractionDigits: 2,
+      }).format(currentBalanceMinor / 100);
+      const outStr = new Intl.NumberFormat('en-IN', {
+        style: 'currency',
+        currency: 'INR',
+        minimumFractionDigits: 2,
+      }).format(amountMinor / 100);
+      const projStr = new Intl.NumberFormat('en-IN', {
+        style: 'currency',
+        currency: 'INR',
+        minimumFractionDigits: 2,
+      }).format(projectedMinor / 100);
+
+      hardErrors.push({
+        rule: 'R-17',
+        field: 'amount',
+        message: `Insufficient balance: ${accountDoc.name} currently holds ${curStr}. Posting ${outStr} out would make it ${projStr}. Balances cannot be negative — add funds (Opening Balance or Transfer) first.`,
+        currentBalanceMinor,
+        projectedMinor,
+      });
+    }
+  }
+
   // --- SOFT RULES (Warn only; bypass if in confirmedSoftRules) ---
   // Only evaluate soft rules if all hard rules pass (as required in Gate 1 Section B2)
   if (hardErrors.length === 0) {
@@ -399,66 +462,6 @@ export async function validateTransactionInput(ctx, input) {
         field: 'reference',
         message: 'No reference given. Add one so the payment can be traced.',
       });
-    }
-
-    // R-17: Insufficient balance / negative balance warning on SETTLED OUT entries
-    if (
-      settlement === 'SETTLED' &&
-      direction === 'OUT' &&
-      type !== 'REVERSAL' &&
-      accountDoc &&
-      !confirmedSoftRules.includes('R-17')
-    ) {
-      const balAgg = await Transaction.aggregate([
-        {
-          $match: {
-            businessId: new mongoose.Types.ObjectId(ctx.businessId),
-            accountId: accountDoc._id,
-            settlement: 'SETTLED',
-          },
-        },
-        {
-          $group: {
-            _id: null,
-            totalInMinor: {
-              $sum: { $cond: [{ $eq: ['$direction', 'IN'] }, '$amountMinor', 0] },
-            },
-            totalOutMinor: {
-              $sum: { $cond: [{ $eq: ['$direction', 'OUT'] }, '$amountMinor', 0] },
-            },
-          },
-        },
-      ]);
-
-      const currentBalanceMinor =
-        balAgg.length > 0 ? balAgg[0].totalInMinor - balAgg[0].totalOutMinor : 0;
-      const projectedMinor = currentBalanceMinor - amountMinor;
-
-      if (projectedMinor < 0) {
-        const curStr = new Intl.NumberFormat('en-IN', {
-          style: 'currency',
-          currency: 'INR',
-          minimumFractionDigits: 2,
-        }).format(currentBalanceMinor / 100);
-        const outStr = new Intl.NumberFormat('en-IN', {
-          style: 'currency',
-          currency: 'INR',
-          minimumFractionDigits: 2,
-        }).format(amountMinor / 100);
-        const projStr = new Intl.NumberFormat('en-IN', {
-          style: 'currency',
-          currency: 'INR',
-          minimumFractionDigits: 2,
-        }).format(projectedMinor / 100);
-
-        softWarnings.push({
-          rule: 'R-17',
-          field: 'amount',
-          message: `Insufficient balance: ${accountDoc.name} currently holds ${curStr}. Posting ${outStr} out will make it ${projStr}. Add an Opening Balance first or confirm to continue.`,
-          currentBalanceMinor,
-          projectedMinor,
-        });
-      }
     }
   }
 

@@ -194,6 +194,49 @@ export async function postTransfer(ctx, input) {
     throw err;
   }
 
+  // R-17 (HARD RULE): Block transfers that would make the source account negative
+  const balAgg = await Transaction.aggregate([
+    {
+      $match: {
+        businessId: new mongoose.Types.ObjectId(ctx.businessId),
+        accountId: fromAccount._id,
+        settlement: 'SETTLED',
+      },
+    },
+    {
+      $group: {
+        _id: null,
+        totalInMinor: {
+          $sum: { $cond: [{ $eq: ['$direction', 'IN'] }, '$amountMinor', 0] },
+        },
+        totalOutMinor: {
+          $sum: { $cond: [{ $eq: ['$direction', 'OUT'] }, '$amountMinor', 0] },
+        },
+      },
+    },
+  ]);
+  const currentBalanceMinor =
+    balAgg.length > 0 ? balAgg[0].totalInMinor - balAgg[0].totalOutMinor : 0;
+  if (currentBalanceMinor - amountMinor < 0) {
+    const curStr = new Intl.NumberFormat('en-IN', {
+      style: 'currency',
+      currency: 'INR',
+      minimumFractionDigits: 2,
+    }).format(currentBalanceMinor / 100);
+    const outStr = new Intl.NumberFormat('en-IN', {
+      style: 'currency',
+      currency: 'INR',
+      minimumFractionDigits: 2,
+    }).format(amountMinor / 100);
+    const err = new Error(
+      `Insufficient balance: ${fromAccount.name} currently holds ${curStr}. Transferring ${outStr} out would make it negative.`
+    );
+    err.status = 422;
+    err.code = 'INSUFFICIENT_BALANCE';
+    err.errors = [{ rule: 'R-17', field: 'amount', message: err.message }];
+    throw err;
+  }
+
   const transferGroupId = new mongoose.Types.ObjectId();
   const date = occurredOn ? new Date(occurredOn) : new Date();
   const desc = description && description.trim() ? description.trim() : `Transfer from ${fromAccount.name} to ${toAccount.name}`;

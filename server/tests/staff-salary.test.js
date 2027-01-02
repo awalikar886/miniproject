@@ -70,8 +70,8 @@ describe('Staff Salary Payroll & Ledger Integration', () => {
     expect(updateRes.body.staff.monthlySalaryMinor).toBe(1800000);
   });
 
-  test('SS-02: Paying salary warns when balance insufficient (R-17), then posts EXPENSE when confirmed/funded', async () => {
-    const warnRes = await request(app)
+  test('SS-02: Paying salary is strictly blocked when balance insufficient (R-17 hard rule), then succeeds once funded', async () => {
+    const blockRes = await request(app)
       .post(`/api/auth/staff/${staffId}/pay-salary`)
       .set('Authorization', `Bearer ${ownerAToken}`)
       .send({
@@ -81,10 +81,24 @@ describe('Staff Salary Payroll & Ledger Integration', () => {
         occurredOn: '2026-12-20',
         paymentMethod: 'CASH',
         notes: 'First installment',
+        confirmedSoftRules: ['R-17'],
       });
-    expect(warnRes.status).toBe(422);
-    expect(warnRes.body.code).toBe('SOFT_WARNING');
-    expect(warnRes.body.softWarnings.some((w) => w.rule === 'R-17')).toBe(true);
+    expect(blockRes.status).toBe(422);
+    expect(blockRes.body.code).toBe('VALIDATION_ERROR');
+    expect(blockRes.body.hardErrors.some((e) => e.rule === 'R-17')).toBe(true);
+
+    // Fund account with Opening Balance of ₹25,000
+    const openRes = await request(app)
+      .post('/api/ledger/transactions')
+      .set('Authorization', `Bearer ${ownerAToken}`)
+      .send({
+        accountId: ownerAAccountId,
+        type: 'OPENING',
+        amountRupees: 25000,
+        occurredOn: '2026-12-20',
+        description: 'Opening cash float for payroll',
+      });
+    expect(openRes.status).toBe(201);
 
     const payRes = await request(app)
       .post(`/api/auth/staff/${staffId}/pay-salary`)
@@ -96,7 +110,6 @@ describe('Staff Salary Payroll & Ledger Integration', () => {
         occurredOn: '2026-12-20',
         paymentMethod: 'CASH',
         notes: 'First installment',
-        confirmedSoftRules: ['R-17'],
       });
 
     expect(payRes.status).toBe(201);
@@ -121,7 +134,7 @@ describe('Staff Salary Payroll & Ledger Integration', () => {
       .get('/api/balance/summary')
       .set('Authorization', `Bearer ${ownerAToken}`);
     expect(balanceRes.status).toBe(200);
-    expect(balanceRes.body.totals.totalCashAndBankMinor).toBe(-1000000);
+    expect(balanceRes.body.totals.totalCashAndBankMinor).toBe(1500000);
     expect(balanceRes.body.totals.periodExpenseMinor).toBe(1000000);
   });
 
