@@ -126,8 +126,14 @@ export default function Dashboard({ onOpenQuickEntry }) {
 
         <StatCard
           title="Period Outflow (Expenses)"
-          value={formatINRMinor(summary?.totals?.periodExpenseMinor || 0)}
-          subtext="Purchases, utilities, wages & refunds"
+          value={formatINRMinor(
+            (summary?.totals?.periodExpenseMinor || 0) + (summary?.totals?.periodRefundMinor || 0)
+          )}
+          subtext={
+            (summary?.totals?.periodRefundMinor || 0) > 0
+              ? `Expenses ${formatINRMinor(summary?.totals?.periodExpenseMinor || 0)} + Refunds ${formatINRMinor(summary?.totals?.periodRefundMinor || 0)}`
+              : 'Purchases, utilities, wages & refunds'
+          }
           icon={ArrowUpRight}
           color="rose"
         />
